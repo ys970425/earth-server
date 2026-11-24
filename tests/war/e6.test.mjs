@@ -94,6 +94,7 @@ async function screenTests(ctx, chief, engineer, chief4, worker) {
         window.WarHexMap = { create: () => new Proxy({}, {get:()=>()=>{}}) };
         window.WarAPI = {
           rpc: async (fn,args) => { const result=await window.testRpc(fn,args); if(result.error) throw new Error(result.error); return result.data; },
+          pollNow: () => window.WarAPI.rpc('war_poll',{p_known:{}}),
           startPoll: cb => window.WarAPI.rpc('war_poll',{p_known:{}}).then(cb)
         };
       });

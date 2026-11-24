@@ -663,18 +663,15 @@ begin
   if not found then perform priv.err('NO_AUTH', '무역 앱에서 먼저 접속해 주세요'); end if;
   perform war.need_in_war(s.id);
   my_country := s.country_id;
-  select coalesce(max(ver),0) into v_markets from war.versions where area='markets' and country=0;
-  select coalesce(max(ver), 0) into v_game from war.versions where area = 'game' and country = 0;
-  select coalesce(max(ver), 0) into v_map from war.versions where area = 'map' and country = 0;
-  select coalesce(max(ver), 0) into v_units from war.versions where area = 'units' and country = 0;
-  select coalesce(max(ver), 0) into v_cities from war.versions where area = 'cities' and country = 0;
-  select coalesce(max(ver), 0) into v_dip from war.versions where area = 'diplomacy' and country = 0;
-  select coalesce(max(ver), 0) into v_notice from war.versions where area = 'notice' and country = 0;
-  select coalesce(max(ver), 0) into v_country from war.versions where area = 'country' and country = my_country;
-  -- 지금 번호 전부 (아직 바뀐 적이 없는 영역도 0으로 넣어 화면이 기준 번호를 알게 한다. 다른 나라 country 번호는 빼고)
+  -- 번호표는 한 번에 읽어요 (예전에는 영역마다 따로 8번 읽었어요: 학생 25명이 10초마다 부르는 함수라 읽기 횟수를 줄였어요)
+  -- 아직 바뀐 적이 없는 영역도 0으로 넣어 화면이 기준 번호를 알게 한다. 다른 나라 country 번호는 빼고
   vers := coalesce((select jsonb_object_agg(area || case when country = 0 then '' else ':' || country end, ver)
-    from war.versions where area <> 'country' or country = my_country), '{}'::jsonb)
-    || jsonb_build_object('game', v_game, 'map', v_map, 'units', v_units, 'cities', v_cities,
+    from war.versions where area <> 'country' or country = my_country), '{}'::jsonb);
+  v_game := coalesce((vers->>'game')::bigint, 0);   v_map := coalesce((vers->>'map')::bigint, 0);
+  v_units := coalesce((vers->>'units')::bigint, 0); v_cities := coalesce((vers->>'cities')::bigint, 0);
+  v_dip := coalesce((vers->>'diplomacy')::bigint, 0); v_notice := coalesce((vers->>'notice')::bigint, 0);
+  v_markets := coalesce((vers->>'markets')::bigint, 0); v_country := coalesce((vers->>('country:' || my_country))::bigint, 0);
+  vers := vers || jsonb_build_object('game', v_game, 'map', v_map, 'units', v_units, 'cities', v_cities,
       'diplomacy', v_dip, 'notice', v_notice, 'markets', v_markets, 'country:' || my_country, v_country);
   out := jsonb_build_object('versions', vers, 'me', jsonb_build_object('country', my_country));
   -- game: 턴·남은 시각·일시정지·전투 켜짐

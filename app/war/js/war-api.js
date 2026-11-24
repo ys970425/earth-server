@@ -3,8 +3,8 @@
 //   새로 익명 로그인을 만들지 않아요 (Q-A A). 교사도 같은 브라우저의 무역 관제실 로그인을 씁니다 (Q-B A).
 // - 미리보기 모드(?preview=1 / ?preview=real): 브라우저 PGlite에서 진짜 SQL을 실행해요.
 //   &as=나라번호:역할 (예 &as=1:chief) / &size=4 (4명 모둠 흉내)
-// - WarAPI.rpc(이름, 인자객체), WarAPI.startPoll(받을 함수): 4초마다 war_poll, 실패하면 8·16초로 늘리고,
-//   성공하면 4초로 돌아와요. 화면이 안 보이면(탭 뒤로) 잠깐 멈춰요.
+// - WarAPI.rpc(이름, 인자객체), WarAPI.startPoll(받을 함수): 10초마다 war_poll, 실패하면 5·10·20초로 늘리고,
+//   성공하면 10초로 돌아와요. 화면이 안 보이면(탭 뒤로) 멈춰요.
 (function () {
   const R = window.RULES, W = window.WAR_RULES;
   const q = new URLSearchParams(location.search);
@@ -44,24 +44,48 @@
     return data;
   }
 
-  // ---------- 4초마다 바뀐 것만 받기 ----------
-  let known = {}, timer = 0, wait = 4000, onPoll = null;
-  function schedule() { clearInterval(timer); timer = setInterval(tick, wait); }
+  // ---------- 10초마다 바뀐 것만 받기 (서버 부담 줄이기) ----------
+  // - 진짜 서버: 10초 간격(미리보기와 교사 관제실은 4초: 서버에 주는 부담이 거의 없어요). 탭이 안 보이면(document.hidden) 요청을 아예 안 보내요.
+  // - 이전 요청이 아직 안 끝났으면 새 요청을 보내지 않아요 (서버가 느릴 때 요청이 쌓여 더 느려지는 걸 막아요).
+  // - 실패하면 곧바로 다시 하지 않고 5→10→20초 간격으로 기다렸다가 다시 해요. 성공하면 10초로 돌아와요.
+  // - 25명이 같은 순간에 몰리지 않게 간격에 ±1초 흔들림을 더해요.
+  // - war_poll 은 번호(버전)를 비교해서 바뀐 것만 보내요: 지도 칸은 처음 한 번 전체, 그 뒤에는 바뀐 칸만.
+  const BASE = mode || /[?&]admin=1|admin.html/.test(location.href) ? 4000 : 10000, RETRY = [5000, 10000, 20000];
+  let known = {}, timer = 0, onPoll = null, fails = 0, busy = false, lastAt = 0, listening = false;
+  const nextWait = () => fails ? RETRY[Math.min(fails, RETRY.length) - 1] : BASE + (mode ? 0 : Math.round((Math.random() * 2 - 1) * 1000));
+  function schedule() { clearTimeout(timer); timer = 0; if (!onPoll || document.hidden) return; timer = setTimeout(tick, nextWait()); }
   async function tick() {
-    if (document.hidden || !onPoll) return;
+    clearTimeout(timer); timer = 0;
+    if (!onPoll || document.hidden || busy) return;
+    busy = true; lastAt = Date.now();
     try {
       const data = await rpc('war_poll', { p_known: known });
-      wait = 4000; schedule();
+      fails = 0;
       if (data.versions) known = { ...data.versions, country: data.versions['country:' + myCountry] };
       onPoll(data);
-    } catch (e) { wait = Math.min(16000, wait * 2); schedule(); console.error('war_poll 실패 (잠깐 뒤에 다시 해요):', e); }
+    } catch (e) { fails++; console.error('war_poll 실패 (' + nextWait() / 1000 + '초 뒤에 다시 해요):', e); }
+    finally { busy = false; schedule(); }
   }
   function startPoll(cb) {
-    onPoll = cb; wait = 4000; known = {};
-    tick(); schedule();
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+    onPoll = cb; fails = 0; known = {};
+    tick();
+    if (!listening) {
+      listening = true;
+      // 탭이 다시 보이면: 마지막 요청이 충분히 오래됐을 때만 바로 한 번 받아요 (실패 대기 중이면 기다린 시간을 지켜요)
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { clearTimeout(timer); timer = 0; return; }
+        if (Date.now() - lastAt >= (fails ? nextWait() : BASE / 2)) tick(); else schedule();
+      });
+    }
   }
-  function stopPoll() { onPoll = null; clearInterval(timer); }
+  // 내가 뭔가 한 직후 바로 한 번 받기: 예전엔 「전부 새로 받기」(p_known={})라 지도 전체가 다시 왔는데, 이제는 마지막으로 안 번호를 같이 보내서 바뀐 것만 받아요.
+  async function pollNow() {
+    const data = await rpc('war_poll', { p_known: known });
+    fails = 0;
+    if (data.versions) known = { ...data.versions, country: data.versions['country:' + myCountry] };
+    return data;
+  }
+  function stopPoll() { onPoll = null; clearTimeout(timer); timer = 0; }
 
-  window.WarAPI = { mode, rpc, startPoll, stopPoll, get country() { return myCountry; } };
+  window.WarAPI = { mode, rpc, startPoll, stopPoll, pollNow, get country() { return myCountry; } };
 })();

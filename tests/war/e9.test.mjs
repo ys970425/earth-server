@@ -84,6 +84,7 @@ async function screenTests(ctx, chief, engineer) {
             if (r.error) throw new Error(r.error);
             return r.data;
           },
+          pollNow: () => window.WarAPI.rpc('war_poll',{p_known:{}}),
           startPoll: cb => window.WarAPI.rpc('war_poll', { p_known: {} }).then(cb)
         };
       });

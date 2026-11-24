@@ -341,7 +341,7 @@
     try {
       await WarAPI.rpc(fn, args); S.msg = null;
       if (mission) mark(mission);
-      applyPoll(await WarAPI.rpc('war_poll', { p_known: {} }));
+      applyPoll(await WarAPI.pollNow());
     } catch (e) { S.msg = friendly(e); }
     finally { S.economyBusy = false; renderTabs(); }
   }
@@ -514,7 +514,7 @@
         h('button', { class: 'small', onclick: () => diplomacyAction('war_accept_offer', { p_offer: o.id }) }, '수락')));
   }
   async function diplomacyAction(fn, args) {
-    try { await WarAPI.rpc(fn, args); S.msg = null; applyPoll(await WarAPI.rpc('war_poll', { p_known: {} })); }
+    try { await WarAPI.rpc(fn, args); S.msg = null; applyPoll(await WarAPI.pollNow()); }
     catch (e) { S.msg = friendly(e); }
     renderTabs();
   }
@@ -938,7 +938,7 @@
           try {
             const r = await WarAPI.rpc('war_attack', { p_unit: attacker.id, p_tile: targetTileId });
             S.msg = null; clearUnit();
-            applyPoll(await WarAPI.rpc('war_poll', { p_known: {} }));
+            applyPoll(await WarAPI.pollNow());
             const role = actingRole();
             if (role === 'army') mark('army_attack_preview');
             else if (role === 'navy') mark('navy_attack_preview');
