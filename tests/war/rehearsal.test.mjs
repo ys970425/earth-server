@@ -205,7 +205,7 @@ async function rehearsal() {
   const students = seed.students;
   const of = c => students.filter(s => s.country_id === c);
   const roles = {};
-  const setRole = (s, r) => db.query(`insert into war.roles(student, country, role) values ($1,$2,$3) on conflict (student) do update set role=$3, absent=false`, [s.id, s.country_id, r]);
+  const setRole = async (s, r) => { await db.query('delete from war.roles where student = $1', [s.id]); return db.query(`insert into war.roles(student, country, role) values ($1,$2,$3)`, [s.id, s.country_id, r]); };
   const c1 = of(1);
   await setRole(c1[0], 'chief'); await setRole(c1[1], 'engineer'); await setRole(c1[2], 'army'); await setRole(c1[3], 'navy'); await setRole(c1[4], 'air');
   roles[1] = { chief: c1[0], engineer: c1[1], army: c1[2], navy: c1[3], air: c1[4] };

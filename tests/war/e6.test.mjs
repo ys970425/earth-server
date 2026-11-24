@@ -31,7 +31,7 @@ try {
     (await q("select qty from war.wallets where country=1 and role='engineer' and item='coin'")).qty===60 &&
     (await q("select qty from war.wallets where country=1 and role='engineer' and item='wood'")).qty===97,'건물_짓기_성공');
   ok(await fail(rpc(engineer.uid,'war_city_build','K1','market'),'ALREADY_BUILT'),'건물_중복_거절');
-  ok(await fail(rpc(chief.uid,'war_city_build','K1','plaza'),'ROLE_ONLY'),'5명_모둠_chief_건설_거절');
+  ok((await db.query("select war.can_act($1,'engineer') c",[chief.id])).rows[0].c===true,'5명_모둠_chief도_공병_일_가능(새 규칙: 의장은 모든 역할)');
   await db.exec("update war.wallets set qty=0 where country=1 and role='engineer' and item='coin'");
   ok(await fail(rpc(engineer.uid,'war_city_build','K1','plaza'),'NOT_ENOUGH'),'건물_비용_부족');
   ok((await q("select qty from war.wallets where country=1 and role='engineer' and item='wood'")).qty===97,'부족하면_다른_자원_보존');

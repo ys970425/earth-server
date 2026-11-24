@@ -97,7 +97,7 @@ try {
   await db.query(`delete from war.roles where student = $1`, [noRoleS.id]);
   ok(await fail(rpc(noRoleS.uid, 'war_budget_request', { wood: 1 }), 'BAD_ROLE'), '역할 없는 학생 요청 막힘');
   const otherChief = of(2)[0];
-  await db.query(`insert into war.roles(student, country, role) values ($1, 2, 'army') on conflict (student) do update set role = 'army'`, [otherChief.id]);
+  await db.query('delete from war.roles where student = $1', [otherChief.id]); await db.query(`insert into war.roles(student, country, role) values ($1, 2, 'army')`, [otherChief.id]);
   const otherReq = await rpc(otherChief.uid, 'war_budget_request', { wood: 1 });
   ok(otherReq.ok, '2번 나라 요청 생성 (비교용)');
   ok(await fail(rpc(chief.uid, 'war_budget_approve', otherReq.id), 'NO_AUTH'), '남의 나라 요청 승인 막힘');
@@ -168,7 +168,8 @@ try {
   // 다른 나라(type이 K가 아닌 나라)가 k_missile 생산 시도 → NO_BOSS
   const otherC = await q1(`select id, type from priv.countries where type <> 'K' order by id limit 1`);
   const c2 = of(otherC.id)[0];
-  await db.query(`insert into war.roles(student, country, role) values ($1, $2, $3) on conflict (student) do update set role = $3`,
+  await db.query('delete from war.roles where student = $1', [c2.id]);
+  await db.query(`insert into war.roles(student, country, role) values ($1, $2, $3)`,
     [c2.id, otherC.id, kBranch === 'navy' ? 'navy' : kBranch === 'air' ? 'air' : 'army']);
   const cap2 = await q1(`select id from war.cities where country = $1 and kind = 'capital'`, otherC.id);
   await db.query(`update war.cities set buildings = array_append(buildings, 'barracks'), produced_turn = 0 where id = $1`, [cap2.id]);

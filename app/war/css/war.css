@@ -253,3 +253,23 @@ body.war .map-layout > .side > * { flex-shrink: 0; }
 .war-exclude-item { display: flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; }
 .war-exclude-item input { width: 20px; height: 20px; flex: none; }
 .war-exclude-summary { font-weight: 700; }
+
+/* 역할 고르기 화면: 큰 카드 (무역 앱 선택 방식) */
+.war-picker { flex: 1; min-height: 0; overflow-y: auto; align-self: center; width: min(780px, 100%); box-sizing: border-box; margin: 0 auto; padding: 16px 16px 40px; text-align: center; }
+.war-picker h2 { margin: 8px 0 4px; font-size: 24px; color: #fff; }
+.war-picker-sub { margin: 0 0 14px; color: #d8d8d8; font-size: 16px; }
+.war-picker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.war-pick-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 12px; min-height: 150px;
+  border: 3px solid var(--rc, #888); border-radius: 14px; background: #fff; color: #222; cursor: pointer; font: inherit; }
+.war-pick-card:hover:not(:disabled) { background: #fff8e6; transform: translateY(-1px); }
+.war-pick-card .pc-icon { font-size: 34px; line-height: 1.1; }
+.war-pick-card .pc-name { font-size: 20px; font-weight: 700; color: var(--rc, #222); }
+.war-pick-card .pc-hint { font-size: 13px; color: #555; word-break: keep-all; }
+.war-pick-card .pc-note { margin-top: auto; font-size: 14px; font-weight: 700; color: var(--rc, #222); }
+.war-pick-card.mine, .war-pick-card.mine:disabled { background: #fff1b8 !important; box-shadow: 0 0 0 4px var(--rc, #E8A500) inset; }
+.war-pick-card:disabled { cursor: not-allowed; opacity: 1; }
+.war-pick-card.taken, .war-pick-card:disabled:not(.mine) { background: #e6e6e6; border-color: #bbb; color: #888; }
+.war-pick-card.taken .pc-name, .war-pick-card.taken .pc-note, .war-pick-card:disabled:not(.mine) .pc-name, .war-pick-card:disabled:not(.mine) .pc-note { color: #777; }
+.war-pick-card.taken .pc-icon, .war-pick-card:disabled:not(.mine) .pc-icon { filter: grayscale(1); opacity: .6; }
+.war-role-add { border-style: dashed; }
+.war-two-roles { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: #fff0c2; color: #7a5a00; font-size: 12px; white-space: nowrap; }

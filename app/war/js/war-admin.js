@@ -180,10 +180,12 @@
       const sel = h('select', { class: 'war-role-sel', onchange: () => setRole(r, sel.value) },
         h('option', { value: '', selected: r.role ? null : '' }, '역할 없음'),
         W.ROLES.map(x => h('option', { value: x.key, selected: r.role === x.key ? '' : null }, x.name)));
+      const two = (r.roles || []).length > 1;
       roleRows.push(h('tr', {},
         h('td', {}, r.country + '번 나라'),
         h('td', {}, r.nick),
-        h('td', {}, sel),
+        h('td', {}, sel, two ? h('span', { class: 'war-two-roles', title: '학생이 직접 고른 2개 역할이에요. 위 선택칸을 바꾸면 그 역할 하나로 바뀌어요.' },
+          '2역할: ' + r.roles.map(k => ROLE_NAME[k] || k).join(' + ')) : null),
         h('td', {}, h('label', { class: 'war-absent' },
           h('input', { type: 'checkbox', checked: r.absent ? '' : null, onchange: e => setAbsent(r, e.target.checked) }),
           '결석'))));
@@ -199,7 +201,7 @@
       h('tr', {},
         h('td', {}, m.country + '번 나라'),
         h('td', {}, m.nick),
-        h('td', {}, m.role ? (ROLE_NAME[m.role] || m.role) : '-'),
+        h('td', {}, (m.roles && m.roles.length) ? m.roles.map(k => ROLE_NAME[k] || k).join(' + ') : (m.role ? (ROLE_NAME[m.role] || m.role) : '-')),
         h('td', {}, m.done.length + ' / ' + m.total_open),
         h('td', {}, m.done.length ? m.done.map(k => ((W.MISSIONS.find(x => x.key === k) || {}).text || k)).join(', ') : '-'))));
     page.append(h('div', { class: 'panel' }, h('div', { class: 'panel-title' }, '튜토리얼 미션 현황',

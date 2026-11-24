@@ -21,7 +21,7 @@ try {
   ok((await rpc(c1a.uid, 'war_choose_role', 'chief')).role === 'chief', '역할 고르기 성공');
   ok(await fail(rpc(c1b.uid, 'war_choose_role', 'chief'), 'ROLE_TAKEN'), '같은 역할 두 번째 학생 거절');
   ok(await fail(rpc(c2a.uid, 'war_choose_role', 'engineer'), 'FOUR_GROUP'), '4명 모둠은 공병사령관을 고를 수 없음');
-  ok(await fail(rpc(c1a.uid, 'war_choose_role', 'army'), 'HAS_ROLE'), '이미 역할 있는 학생이 또 고르기 거절');
+  ok(await fail(rpc(c1a.uid, 'war_choose_role', 'chief'), 'HAS_ROLE'), '이미 내가 고른 역할을 또 고르기 거절 (두 번째 역할은 다른 역할로 고를 수 있어요: roles2 시험)');
   ok(await fail(rpc(randomUUID(), 'war_choose_role', 'chief'), 'NO_AUTH'), '연결 안 된 uid는 NO_AUTH');
   ok(await fail(rpc(null, 'war_me'), 'NO_AUTH'), '로그인 없는 uid는 NO_AUTH');
   ok(await fail(rpc(randomUUID(), 'war_me'), 'NO_AUTH: 무역 앱에서 먼저 접속해 주세요'), '무역 앱에 연결 안 된 uid 안내 문구');
@@ -41,8 +41,8 @@ try {
   const me4 = await rpc(c2a.uid, 'war_me');
   ok(me4.menus.length === 12 && me4.menus.includes('노동자') && me4.menus.includes('외교'),
     '4명 모둠 합참 메뉴에 공병 메뉴 포함 (' + me4.menus.length + '개)');
-  ok(me.deputy_roles.some(d => d.key === 'engineer') && me.deputy_roles.every(d => d.key !== 'army'),
-    '빈 역할은 합참 대행 목록에, 채워진 역할은 없음');
+  ok(me.deputy_roles.find(d => d.key === 'engineer')?.vacant === true && me.deputy_roles.find(d => d.key === 'army')?.vacant === false && me.deputy_roles.every(d => d.key !== 'chief'),
+    '합참 대행 목록에는 모든 역할이 있고, 빈 자리(vacant)가 표시됨');
   // 결석 표시 → 대행 목록에 나옴
   await rpc(seed.ADMIN, 'war_admin_set_absent', c1b.id, true);
   const meAbsent = await rpc(c1a.uid, 'war_me');

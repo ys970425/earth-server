@@ -224,7 +224,7 @@ async function tradeSnapshot() {
   for (const { s, n } of t) {
     out[`data ${s}.${n}`] = (await db.query(`select md5(coalesce(string_agg(x::text, '|' order by x::text), '')) h, count(*)::int c from ${s}.${n} x`)).rows[0];
   }
-  out.columns = (await db.query(`select md5(string_agg(table_schema||'.'||table_name||'.'||column_name||':'||data_type||':'||coalesce(column_default,'')||':'||is_nullable, '|' order by 1)) h
+  out.columns = (await db.query(`select md5(string_agg(table_schema||'.'||table_name||'.'||column_name||':'||data_type||':'||coalesce(column_default,'')||':'||is_nullable, '|' order by table_schema||'.'||table_name||'.'||column_name)) h
     from information_schema.columns where table_schema in ('priv','public')`)).rows[0].h;
   out.functions = (await db.query(`select md5(string_agg(pg_get_functiondef(p.oid), '' order by p.oid::regprocedure::text)) h, count(*)::int c
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -342,6 +342,30 @@ if (verify) {
   ok(!denied(me), '학생 권한으로 war_me 를 불러도 표 권한 때문에 막히지 않음' + (me.err ? ' (응답: ' + me.err.slice(0, 40) + ')' : ''));
   const rec = await asRole(seed.ADMIN, `select public.war_admin_roles() as r`);
   ok(!rec.err, '교사 계정으로 역할 현황 함수도 동작' + (rec.err ? ' — ' + rec.err.slice(0, 100) : ''));
+
+  // 수업 중 재설치: 예전 모양(학생당 한 줄, 기본키 student)의 war.roles 에 이미 고른 역할이 있어도 그대로 남고, 새 모양(최대 2개)으로 바뀌는지
+  console.log('— 증명: 진행 중 재설치 (이미 고른 역할 유지 · 1인 2역할로 전환)');
+  {
+    await db.exec(`delete from war.roles; alter table war.roles drop constraint roles_pkey;
+      alter table war.roles drop column slot; alter table war.roles drop column active; alter table war.roles add primary key (student);`);
+    const ids = (await db.query(`select id from priv.students where country_id = 1 order by id limit 3`)).rows.map(r => r.id);
+    await db.query(`insert into war.roles(student, country, role, absent) values ($1,1,'chief',false), ($2,1,'army',true), ($3,1,'navy',false)`, ids);
+    const tradeLegacy = await tradeSnapshot();
+    await db.exec(bundle);
+    const kept = (await db.query(`select student, role, absent, slot, active from war.roles order by student`)).rows;
+    ok(kept.length === 3 && kept[0].role === 'chief' && kept[1].role === 'army' && kept[1].absent === true && kept[2].role === 'navy', '재설치 뒤에도 이미 고른 역할 3개(의장·육군(결석)·해군)가 그대로');
+    ok(kept.every(r => r.slot === 1 && r.active === true), '기존 역할은 첫 번째(slot 1)·사용 중으로 표시됨');
+    const pk = (await db.query(`select pg_get_constraintdef(c.oid) d from pg_constraint c where c.conrelid = 'war.roles'::regclass and c.contype = 'p'`)).rows[0].d;
+    ok(/(student, role)/.test(pk), '기본키가 (학생, 역할)로 바뀜 → 한 학생이 2개 역할 가능');
+    await db.exec(bundle);
+    ok((await db.query(`select count(*)::int n from war.roles`)).rows[0].n === 3, '한 번 더 재설치해도 그대로');
+    const dl = diff(tradeLegacy, await tradeSnapshot()); ok(dl.length === 0, '이때도 무역은 그대로' + (dl.length ? ' — ' + dl.join(', ') : ''));
+    await db.query(`insert into war.roles(student, country, role, slot, active) values ($1,1,'air',2,false)`, [ids[2]]);
+    ok((await db.query(`select count(*)::int n from war.roles where student = $1`, [ids[2]])).rows[0].n === 2, '전환 뒤 한 학생에게 두 번째 역할을 줄 수 있음');
+    await db.exec(bundle);
+    ok((await db.query(`select count(*)::int n from war.roles`)).rows[0].n === 4, '2역할이 있는 상태에서 재설치해도 4줄 그대로');
+    ok((await bad()).result.startsWith('✅'), '02 점검도 ✅');
+  }
 
   console.log(fails ? `실패 ${fails}개` : '전체 통과');
   await db.close();

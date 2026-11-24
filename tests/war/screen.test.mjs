@@ -76,12 +76,18 @@ try {
   // 미리보기 DB 준비는 몇 초 걸려요 (db-real.tar.gz를 브라우저 PGlite로 열어요)
   await page.goto(`${BASE}/app/war/index.html?preview=real&as=1`, { waitUntil: 'domcontentloaded' });
 
-  // 1. 역할_전_지도: 역할 선택 없이 지도 canvas가 있으면 ✔
-  const canvas1 = await until(() => page.$('canvas.hexmap'), 60000, 500);
-  ok('역할_전_지도', !!canvas1, canvas1 ? '' : '미리보기 DB 준비 실패 또는 지도가 그려지지 않았어요');
+  // 1. 역할_전_지도: 역할을 고르기 전에는 큰 카드 5개(역할 고르기 화면)가 보이고, 고른 뒤 「시작하기」를 누르면 지도 canvas가 나온다
+  const picker1 = await until(async () => (await page.$$('.war-pick-card')).length === 5, 60000, 500);
+  ok('역할_전_지도', !!picker1, picker1 ? '' : '미리보기 DB 준비 실패 또는 역할 고르기 카드가 안 떴어요');
+  async function pickRole(name) {
+    await clickByText(page, '.war-pick-card', name);
+    await until(() => page.$('#war-start-btn'), 15000, 250);
+    await page.click('#war-start-btn');
+    await until(() => page.$('canvas.hexmap'), 60000, 500);
+  }
 
   // 2. 역할_후_내병력: 지도 뷰 오버레이에서 육군 참모총장 고르기 → 병력 목록
-  await clickByText(page, '.war-role-btn', '육군');
+  await pickRole('육군');
   await wait(1500);
   const rows = await page.$$eval('.war-units-list .war-unit-row', els => els.length).catch(() => 0);
   ok('역할_후_내병력', rows > 0, `병력 목록 ${rows}줄`);
@@ -171,8 +177,8 @@ try {
   // 6. 공격_미리보기_다이얼로그: 병력을 적 수도 옆까지 이동시켜 빨간 테두리 칸을 만들고, 클릭하면 dialog가 뜬다
   //    (미리보기 DB는 페이지를 열 때마다 새로 만들어져 상태가 초기화돼요)
   await page.goto(`${BASE}/app/war/index.html?preview=real&as=1`, { waitUntil: 'domcontentloaded' });
-  await until(() => page.$('canvas.hexmap'), 60000, 500);
-  await clickByText(page, '.war-role-btn', '공군');   // 전투기: 이동력 6이라 도착 뒤에도 이동력이 남아 공격 칸이 표시돼요
+  await until(() => page.$('.war-pick-card'), 60000, 500);
+  await pickRole('공군');   // 전투기: 이동력 6이라 도착 뒤에도 이동력이 남아 공격 칸이 표시돼요
   await wait(1500);
   // 공군 전투기를 가장 가까운 적 군사 유닛 옆까지 실제 war_move로 이동시킨다 (적이 옆에 있어야 공격 대상이 생겨요)
   const drove = await page.evaluate(async () => {

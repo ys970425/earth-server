@@ -61,14 +61,35 @@ alter table war.game add column if not exists paused boolean not null default fa
 alter table war.game add column if not exists combat_on boolean not null default true;
 alter table war.game add column if not exists paused_left int;   -- 일시정지 동안 맡아 둔 이번 턴의 남은 초 (재개하면 거기서부터 흘러요)
 
--- 역할: 학생 한 명이 하나. 한 나라에서 한 역할은 한 명 (결석 대행은 합동참모의장, 설계 2장)
+-- 역할: 학생 한 명이 최대 2개 (결석 대비). 한 나라에서 한 역할은 한 명 (결석 대행은 합동참모의장, 설계 2장)
+-- slot: 고른 순서(1·2) · active: 지금 쓰는 역할(예산 지갑이 이 역할 것을 써요)
 create table if not exists war.roles (
-  student int primary key,
+  student int not null,
   country int not null,
   role    text not null,
   absent  boolean not null default false,
+  slot    int not null default 1,
+  active  boolean not null default false,
+  primary key (student, role),
   unique (country, role)
 );
+alter table war.roles add column if not exists slot int not null default 1;
+alter table war.roles add column if not exists active boolean not null default false;
+-- 예전 설치(학생당 한 줄)였다면 기본키를 (학생, 역할)로 바꿔요. 이미 고른 역할(행)은 그대로 남아요. 여러 번 실행해도 안전해요.
+do $$
+declare cname text;
+begin
+  select c.conname into cname from pg_constraint c
+    where c.conrelid = 'war.roles'::regclass and c.contype = 'p'
+      and array_length(c.conkey, 1) = 1;
+  if cname is not null then
+    execute format('alter table war.roles drop constraint %I', cname);
+    alter table war.roles add primary key (student, role);
+  end if;
+  -- 기존 한 줄짜리 역할은 첫 번째(slot 1) · 지금 쓰는 역할로 둬요
+  update war.roles set active = true
+    where slot = 1 and not exists (select 1 from war.roles r2 where r2.student = war.roles.student and r2.active);
+end $$;
 -- 지갑: 공병사령관·참모총장 각자의 예산. 국고는 war.countries.coin + war.inventory (설계 2장)
 create table if not exists war.wallets (
   country int not null,

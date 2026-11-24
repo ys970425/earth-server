@@ -189,7 +189,7 @@ console.log('— 5. 재접속: 새로고침 · 웨일북 재시작 · 익명 로
   const navy4 = byCountry[4].navy, chief4 = byCountry[4].chief;
   const cap4 = await q1(`select id from war.cities where country = 4 and kind = 'capital'`);
   const before2 = await rpc(chief4.uid, 'war_produce', cap4.id, 'destroyer').then(() => '', e => e.message);
-  ok(/ROLE_ONLY/.test(before2), '준비: 해군이 자리에 있으면 합참의장은 해군 일을 못 함 (ROLE_ONLY)');
+  ok(!/ROLE_ONLY/.test(before2), '합참의장은 해군이 자리에 있어도 언제나 해군 일을 할 수 있음 (ROLE_ONLY 로 막히지 않음)');
   await rpc(seed.ADMIN, 'war_admin_set_absent', navy4.id, true);
   const dep = await rpc(chief4.uid, 'war_produce', cap4.id, 'destroyer').then(() => '', e => e.message);
   ok(!/ROLE_ONLY/.test(dep), '결석 표시를 하면 합참의장이 그 역할의 일을 대신할 수 있음 (ROLE_ONLY 로 막히지 않음' + (dep ? ' · 다른 이유: ' + dep.slice(0, 40) : '') + ')');

@@ -23,7 +23,7 @@ for (let c = 2; c <= 6; c++) {
 }
 const mem = c => seed.students.filter(s => s.country_id === c);   // 시드 학생 (1모둠 5명, 나머지 4명)
 const size = async c => (await rpc(mem(c)[0].uid, 'war_me')).country.size;
-const setRole = (s, c, role) => db.query(`insert into war.roles(student, country, role) values ($1,$2,$3) on conflict (student) do update set role = $3`, [s.id, c, role]);
+const setRole = async (s, c, role) => { await db.query('delete from war.roles where student = $1', [s.id]); return db.query('insert into war.roles(student, country, role) values ($1,$2,$3)', [s.id, c, role]); };
 const total = (await q1('select count(*)::int n from priv.students')).n;
 ok(total === 30, '준비: 무역 데이터에 학생 30명 (모둠마다 5명)');
 const tradeBefore = await tradeFingerprint(db);
@@ -49,7 +49,7 @@ const toTile = async s => (await q1(`select n.id from war.tiles t cross join lat
     where t.id = $1 and n.terrain in ('plains','forest','hills') and not exists (select 1 from war.units u where u.tile_id = n.id and u.kind in ('worker','scout')) limit 1`, s.tile_id)).id;
 {
   ok((await size(2)) === 5, '2번 나라 인원 5명');
-  ok(await fail(rpc(mem(2)[0].uid, 'war_move', scout2.id, [await toTile(scout2)]), 'ROLE_ONLY'), '5명 모둠: 공병이 자리에 있으면 합참의장이 공병 일(정찰병 이동)을 못 함');
+  ok((await q1('select war.can_act($1, $2) c', mem(2)[0].id, 'engineer')).c === true, '5명 모둠: 합참의장은 공병이 있어도 언제나 공병 일을 할 수 있음 (새 규칙: 의장은 모든 역할)');
   // 6번 나라: 5명이라 공병을 고를 수 있다
   const r6 = await rpc(mem(6)[1].uid, 'war_choose_role', 'engineer');
   ok(r6.ok, '5명 모둠(6번 나라): 공병사령관을 고를 수 있음');

@@ -22,6 +22,17 @@ end $$;
 revoke all on function war.is_excluded(int) from public;
 revoke all on function war.group_size(int) from public;
 revoke all on function war.need_in_war(int) from public;
+-- 역할 도우미: 학생은 역할을 최대 2개까지 가져요. 합동참모의장(chief)은 모든 역할 일을 언제나 할 수 있어요.
+create or replace function war.role_keys(p_student int) returns text[]
+language sql stable as $$ select coalesce(array_agg(role order by slot, role), '{}'::text[]) from war.roles where student = p_student $$;
+create or replace function war.can_act(p_student int, p_role text) returns boolean
+language sql stable as $$ select exists (select 1 from war.roles where student = p_student and (role = p_role or role = 'chief')) $$;
+-- 예산 지갑에 쓰는 역할: 지금 쓰는(active) 비-의장 역할, 없으면 첫 번째 비-의장 역할
+create or replace function war.wallet_role_of(p_student int) returns text
+language sql stable as $$ select role from war.roles where student = p_student and role <> 'chief' order by active desc, slot, role limit 1 $$;
+revoke all on function war.role_keys(int) from public;
+revoke all on function war.can_act(int, text) from public;
+revoke all on function war.wallet_role_of(int) from public;
 
 create or replace function war.act_start(p_role text, p_combat boolean default false, p_other int default null) returns jsonb
 language plpgsql as $$
@@ -41,17 +52,11 @@ begin
   perform 1 from war.countries
     where id = student.country_id or id = p_other order by id for update;
 
-  select role into own_role from war.roles
-    where war.roles.student = student.id and country = student.country_id;
+  -- 학생이 가진 역할(최대 2개) 중 하나이거나 합동참모의장이면 통과 (의장은 다른 역할이 있든 없든 언제나)
+  select (war.role_keys(student.id))[1] into own_role;
   select r->>'name' into role_name
     from jsonb_array_elements(war.cfg()->'ROLES') r where r->>'key' = p_role;
-  if role_name is null or not coalesce(
-    own_role = p_role or (own_role = 'chief' and (
-      not exists (select 1 from war.roles where country = student.country_id
-        and role = p_role and not absent)
-      or (p_role = 'engineer' and
-        war.group_size(student.country_id) <= 4)
-    )), false) then
+  if role_name is null or not war.can_act(student.id, p_role) then
     perform priv.err('ROLE_ONLY', '이 일은 ' || coalesce(role_name, p_role, '담당 역할') || '이(가) 해요');
   end if;
   if g.paused then
@@ -61,7 +66,7 @@ begin
     perform priv.err('NO_COMBAT', '지금은 싸울 수 없는 시간이에요');
   end if;
   return jsonb_build_object('student', student.id, 'country', student.country_id,
-    'role', own_role, 'acting_as', case when own_role <> p_role then p_role end);
+    'role', own_role, 'acting_as', case when not (p_role = any(war.role_keys(student.id))) then p_role end);
 end $$;
 revoke all on function war.act_start(text, boolean, int) from public;
 
@@ -206,18 +211,15 @@ create or replace function war.my_roles(p_student int, p_country int) returns te
 language plpgsql stable as $$
 declare
   wcfg jsonb := war.cfg();
-  my_role text;
-  my_roles text[] := '{}';
+  mine text[] := war.role_keys(p_student);
 begin
-  select role into my_role from war.roles where student = p_student;
-  if my_role is not null then my_roles := array[my_role]; end if;
-  if my_role = 'chief' then
-    my_roles := my_roles || coalesce((select array_agg(def.value->>'key' order by ord)
+  if 'chief' = any(mine) then
+    mine := mine || coalesce((select array_agg(def.value->>'key' order by ord)
       from jsonb_array_elements(wcfg->'ROLES') with ordinality def(value, ord)
       left join war.roles rr on rr.country = p_country and rr.role = def.value->>'key'
       where def.value->>'key' <> 'chief' and (rr.student is null or rr.absent)), '{}');
   end if;
-  return my_roles;
+  return mine;
 end $$;
 
 -- 미션 완료 기록: 내 미션이고 열려 있는 것만. 이미 했으면 그대로 성공
@@ -274,14 +276,15 @@ begin
   perform priv.need_admin();
   return jsonb_build_object('missions', (select coalesce(jsonb_agg(jsonb_build_object(
       'student', s.id, 'country', s.country_id, 'nick', coalesce(s.nickname, '친구' || s.id),
-      'role', r.role,
+      'role', r.roles[1], 'roles', coalesce(to_jsonb(r.roles), '[]'::jsonb),
       'done', coalesce((select jsonb_agg(md.mission order by md.mission)
         from war.mission_done md where md.student = s.id), '[]'::jsonb),
       'total_open', (select count(*) from jsonb_array_elements(war.cfg()->'MISSIONS') mi
         where (mi->>'opens') = any(array(select jsonb_array_elements_text(war.cfg()->'OPEN_STAGES')))
-          and (mi->>'role') = r.role)
+          and (mi->>'role') = any(coalesce(r.roles, '{}'::text[])))
     ) order by s.country_id, s.no, s.id), '[]'::jsonb)
-  from priv.students s left join war.roles r on r.student = s.id
+  from priv.students s
+  left join lateral (select array_agg(role order by slot, role) roles from war.roles where student = s.id) r on true
   where not war.is_excluded(s.id)));
 end $$;
 revoke all on function public.war_admin_missions() from public;
@@ -560,6 +563,8 @@ declare
   co war.countries;
   size int;
   my_role text;
+  mine text[];
+  role_menus jsonb;
   roles jsonb;
   deputies jsonb;
   menus jsonb;
@@ -569,14 +574,17 @@ begin
   perform war.need_in_war(s.id);
   select * into co from war.countries where id = s.country_id;
   size := war.group_size(co.id);   -- 이번 전쟁에서 뺀 학생은 세지 않아요 (4명 모둠 규칙)
-  select role into my_role from war.roles where student = s.id;
+  mine := war.role_keys(s.id);
+  -- 지금 쓰는(active) 역할, 없으면 첫 번째로 고른 역할
+  select role into my_role from war.roles where student = s.id order by active desc, slot, role limit 1;
   -- 우리 나라 역할 현황 (역할별 닉네임만)
   roles := coalesce((select jsonb_agg(jsonb_build_object(
       'key', def.value->>'key', 'name', def.value->>'name',
       'nick', (select coalesce(s2.nickname, '학생') from war.roles rr
         join priv.students s2 on s2.id = rr.student
         where rr.country = co.id and rr.role = def.value->>'key'),
-      'absent', coalesce((select rr.absent from war.roles rr where rr.country = co.id and rr.role = def.value->>'key'), false))
+      'absent', coalesce((select rr.absent from war.roles rr where rr.country = co.id and rr.role = def.value->>'key'), false),
+      'mine', (def.value->>'key') = any(mine))
     order by ord)
     from jsonb_array_elements(wcfg->'ROLES') with ordinality def(value, ord)), '[]'::jsonb);
   -- 내 메뉴: 내 역할 메뉴. 4명 모둠 합동참모의장은 공병 메뉴까지 (menus4)
@@ -584,14 +592,18 @@ begin
     select value->(case when my_role = 'chief' and size <= 4 then 'menus4' else 'menus' end) into menus
       from jsonb_array_elements(wcfg->'ROLES') value where value->>'key' = my_role;
   end if;
-  -- 대행 역할 목록 (합동참모의장만): 아무도 안 고른 역할 또는 결석한 역할 (설계 2장 결석 대행)
-  if my_role = 'chief' then
+  -- 내 역할마다의 메뉴 (역할이 2개면 위쪽 역할 바에서 바로 바꿔 써요)
+  role_menus := coalesce((select jsonb_object_agg(value->>'key',
+      value->(case when value->>'key' = 'chief' and size <= 4 then 'menus4' else 'menus' end))
+    from jsonb_array_elements(wcfg->'ROLES') value where (value->>'key') = any(mine)), '{}'::jsonb);
+  -- 대행 역할 목록 (합동참모의장만): 모든 역할 (결석·빈 자리 표시는 absent·vacant)
+  if 'chief' = any(mine) then
     deputies := coalesce((select jsonb_agg(jsonb_build_object(
         'key', def.value->>'key', 'name', def.value->>'name', 'menus', def.value->'menus',
-        'absent', coalesce(rr.absent, false)) order by ord)
+        'absent', coalesce(rr.absent, false), 'vacant', rr.student is null) order by ord)
       from jsonb_array_elements(wcfg->'ROLES') with ordinality def(value, ord)
       left join war.roles rr on rr.country = co.id and rr.role = def.value->>'key'
-      where def.value->>'key' <> 'chief' and (rr.student is null or rr.absent)), '[]'::jsonb);
+      where def.value->>'key' <> 'chief'), '[]'::jsonb);
   else
     deputies := '[]'::jsonb;
   end if;
@@ -603,23 +615,29 @@ begin
     'countries', (select coalesce(jsonb_agg(jsonb_build_object(
         'id', c.id, 'name', coalesce(c.name, (priv.cfg()->'TYPES'->c.type->>'name')), 'type', c.type)
       order by c.id), '[]'::jsonb) from war.countries c),
-    'role', my_role, 'menus', coalesce(menus, '[]'::jsonb),
+    'role', my_role, 'my_roles', to_jsonb(mine), 'role_menus', role_menus, 'menus', coalesce(menus, '[]'::jsonb),
     'deputy_roles', deputies, 'roles', roles);
 end $$;
 revoke all on function public.war_me() from public;
 
--- 역할 고르기: 아직 역할이 없는 학생만. 4명 모둠은 engineer를 고를 수 없음. 바꾸기는 교사만
+-- 역할 고르기: 학생 한 명이 최대 2개 (결석 대비). 4명 모둠은 engineer를 고를 수 없음. 고른 역할을 바꾸는 것은 교사만
 create or replace function public.war_choose_role(p_role text) returns jsonb
 language plpgsql security definer set search_path = war, priv, public as $$
 declare
   s priv.students;
   size int;
+  n int;
 begin
   select * into s from priv.students where uid = auth.uid();
   if not found then perform priv.err('NO_AUTH', '무역 앱에서 먼저 접속해 주세요'); end if;
   perform war.need_in_war(s.id);
-  if exists (select 1 from war.roles where student = s.id) then
-    perform priv.err('HAS_ROLE', '이미 고른 역할이 있어요. 바꾸는 것은 선생님만 할 수 있어요.');
+  perform pg_advisory_xact_lock(7770000 + s.id);   -- 같은 학생이 동시에 눌러도 2개를 넘지 않게
+  select count(*) into n from war.roles where student = s.id;
+  if exists (select 1 from war.roles where student = s.id and role = p_role) then
+    perform priv.err('HAS_ROLE', '이미 내가 고른 역할이에요.');
+  end if;
+  if n >= 2 then
+    perform priv.err('MAX_ROLES', '역할은 최대 2개까지 고를 수 있어요. 바꾸는 것은 선생님만 할 수 있어요.');
   end if;
   if not exists (select 1 from jsonb_array_elements(war.cfg()->'ROLES') r where r->>'key' = p_role) then
     perform priv.err('BAD_ROLE', '없는 역할이에요');
@@ -629,13 +647,32 @@ begin
     perform priv.err('FOUR_GROUP', '4명 모둠은 공병사령관이 없어요. 합동참모의장이 함께 해요.');
   end if;
   begin
-    insert into war.roles(student, country, role) values (s.id, s.country_id, p_role);
+    insert into war.roles(student, country, role, slot, active) values (s.id, s.country_id, p_role, n + 1, n = 0);
   exception when unique_violation then
     perform priv.err('ROLE_TAKEN', '이미 다른 친구가 고른 역할이에요');
   end;
   perform war.bump('country', s.country_id);
+  return jsonb_build_object('ok', true, 'role', p_role, 'count', n + 1);
+end $$;
+-- 내 두 역할 중 지금 쓸 역할을 바꾸기 (예산 지갑은 이 역할 것을 써요. 메뉴 전환은 화면에서 바로 해요)
+create or replace function public.war_set_active_role(p_role text) returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+declare s priv.students;
+begin
+  select * into s from priv.students where uid = auth.uid();
+  if not found then perform priv.err('NO_AUTH', '무역 앱에서 먼저 접속해 주세요'); end if;
+  perform war.need_in_war(s.id);
+  if not exists (select 1 from war.roles where student = s.id and role = p_role) then
+    perform priv.err('NOT_MY_ROLE', '내가 고른 역할이 아니에요');
+  end if;
+  update war.roles set active = (role = p_role) where student = s.id;
   return jsonb_build_object('ok', true, 'role', p_role);
 end $$;
+revoke all on function public.war_set_active_role(text) from public;
+do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=r) then
+    execute format('grant execute on function public.war_set_active_role(text) to %I', r);
+  end if; end loop; end $$;
 revoke all on function public.war_choose_role(text) from public;
 
 -- 바뀐 것만 받기 (설계 1-3): p_known 예 {"game":3,"map":5,"units":2,"cities":1,"diplomacy":1,"country":4,"notice":0}
@@ -746,7 +783,8 @@ begin
         'nick', (select coalesce(s2.nickname, '학생') from war.roles rr
           join priv.students s2 on s2.id = rr.student
           where rr.country = my_country and rr.role = def.value->>'key'),
-        'absent', coalesce((select rr.absent from war.roles rr where rr.country = my_country and rr.role = def.value->>'key'), false))
+        'absent', coalesce((select rr.absent from war.roles rr where rr.country = my_country and rr.role = def.value->>'key'), false),
+        'mine', (def.value->>'key') = any(war.role_keys(s.id)))
         order by ord)
       from jsonb_array_elements(war.cfg()->'ROLES') with ordinality def(value, ord)), '[]'::jsonb)));
   end if;
@@ -766,8 +804,10 @@ begin
   perform priv.need_admin();
   return jsonb_build_object('roles', (select coalesce(jsonb_agg(jsonb_build_object(
     'student', s.id, 'country', s.country_id, 'nick', coalesce(s.nickname, '학생'),
-    'role', r.role, 'absent', coalesce(r.absent, false)) order by s.country_id, s.no, s.id), '[]'::jsonb)
-  from priv.students s left join war.roles r on r.student = s.id
+    'role', r.roles[1], 'roles', coalesce(to_jsonb(r.roles), '[]'::jsonb), 'absent', coalesce(r.absent, false))
+    order by s.country_id, s.no, s.id), '[]'::jsonb)
+  from priv.students s
+  left join lateral (select array_agg(role order by slot, role) roles, bool_or(absent) absent from war.roles where student = s.id) r on true
   where not war.is_excluded(s.id)));   -- 이번 전쟁에서 뺀 학생은 목록에 안 나와요
 end $$;
 revoke all on function public.war_admin_roles() from public;
@@ -817,7 +857,8 @@ language plpgsql security definer set search_path = war, priv, public as $$
 declare c int;
 begin
   perform priv.need_admin();
-  update war.roles set absent = coalesce(p_absent, false) where student = p_student returning country into c;
+  select country into c from war.roles where student = p_student limit 1;
+  update war.roles set absent = coalesce(p_absent, false) where student = p_student;
   if c is not null then perform war.bump('country', c); end if;
   return jsonb_build_object('ok', true);
 end $$;
@@ -830,7 +871,8 @@ declare c int; n int;
 begin
   perform priv.need_admin();
   if p_role is null then
-    delete from war.roles where student = p_student returning country into c;
+    select country into c from war.roles where student = p_student limit 1;
+    delete from war.roles where student = p_student;
   else
     if not exists (select 1 from jsonb_array_elements(war.cfg()->'ROLES') r where r->>'key' = p_role) then
       perform priv.err('BAD_ROLE', '없는 역할이에요');
@@ -845,8 +887,8 @@ begin
       perform priv.err('FOUR_GROUP', '4명 모둠은 공병사령관이 없어요. 합동참모의장이 함께 해요.');
     end if;
     begin
-      insert into war.roles(student, country, role) values (p_student, c, p_role)
-        on conflict (student) do update set country = excluded.country, role = excluded.role;
+      delete from war.roles where student = p_student;   -- 교사 지정: 그 학생의 역할을 이것 하나로 바꿔요 (2개 역할은 학생이 직접 골라요)
+      insert into war.roles(student, country, role, slot, active) values (p_student, c, p_role, 1, true);
     exception when unique_violation then
       perform priv.err('ROLE_TAKEN', '이미 다른 친구가 고른 역할이에요');
     end;
@@ -1332,8 +1374,8 @@ begin
   my_country := me.country_id;
   my_roles := war.my_roles(me.id, my_country);
   perform 1 from war.countries where id=my_country for update;
-  if not ('engineer'=any(my_roles)) then perform priv.err('ROLE_ONLY', '이 역할로는 할 수 없어요'); end if;
-  wallet_role := case when exists(select 1 from war.roles where student=me.id and role='chief') then null else 'engineer' end;
+  if not war.can_act(me.id, 'engineer') then perform priv.err('ROLE_ONLY', '이 역할로는 할 수 없어요'); end if;
+  wallet_role := case when 'engineer' = any(war.role_keys(me.id)) then 'engineer' when 'chief' = any(war.role_keys(me.id)) then null else 'engineer' end;
   if (select paused from war.game where id=1) then perform priv.err('PAUSED', '지금은 일시정지 중이에요'); end if;
   -- 전쟁 SPECIALTY는 문자열, 무역 SPECIALTY는 객체이므로 비용 계산에는 무역 정의를 우선한다.
   cfg := war.cfg() || priv.cfg();
@@ -1389,8 +1431,8 @@ begin
   my_country := me.country_id;
   my_roles := war.my_roles(me.id, my_country);
   perform 1 from war.countries where id=my_country for update;
-  if not ('engineer'=any(my_roles)) then perform priv.err('ROLE_ONLY', '이 역할로는 할 수 없어요'); end if;
-  wallet_role := case when exists(select 1 from war.roles where student=me.id and role='chief') then null else 'engineer' end;
+  if not war.can_act(me.id, 'engineer') then perform priv.err('ROLE_ONLY', '이 역할로는 할 수 없어요'); end if;
+  wallet_role := case when 'engineer' = any(war.role_keys(me.id)) then 'engineer' when 'chief' = any(war.role_keys(me.id)) then null else 'engineer' end;
   if (select paused from war.game where id=1) then perform priv.err('PAUSED', '지금은 일시정지 중이에요'); end if;
   -- 전쟁 SPECIALTY는 문자열, 무역 SPECIALTY는 객체이므로 비용 계산에는 무역 정의를 우선한다.
   cfg := war.cfg() || priv.cfg();
@@ -1502,7 +1544,7 @@ begin
   perform war.act_start(required_role);
   select turn into current_turn from war.game where id=1;
   select role into own_role from war.roles where student=me.id and country=my_country;
-  wallet_role := case when branch='civil' and own_role='chief' then null else required_role end;
+  wallet_role := case when branch='civil' and not (required_role = any(war.role_keys(me.id))) and 'chief' = any(war.role_keys(me.id)) then null else required_role end;
   select * into city_rec from war.cities where id=p_city for update;
   if not found then perform priv.err('BAD_CITY', '도시를 찾을 수 없어요'); end if;
   if city_rec.country is distinct from my_country then perform priv.err('NOT_OWNER', '우리 도시가 아니에요'); end if;
@@ -1817,15 +1859,13 @@ begin
   select country_id, (select turn from war.game where id=1)
     into me, turn_
     from priv.students where uid = auth.uid();
-  select role into role_ from war.roles
-    where war.roles.student = (select id from priv.students where uid=auth.uid())
-      and country = me;
+  role_ := war.wallet_role_of((select id from priv.students where uid=auth.uid()));
   if role_ is null or role_ = 'chief' then
     perform priv.err('BAD_ROLE','합참의장은 요청하지 않아요. 역할이 없으면 요청할 수 없어요.');
   end if;
   if exists (select 1 from war.roles
     where war.roles.student = (select id from priv.students where uid=auth.uid())
-      and country = me and absent) then
+      and country = me and role = role_ and absent) then
     perform priv.err('ROLE_ONLY','결석한 역할은 요청할 수 없어요.');
   end if;
   if exists (select 1 from war.budget_requests where country=me and role=role_ and status='pending') then
@@ -1850,9 +1890,7 @@ declare
   me int; role_ text; req war.budget_requests;
 begin
   select country_id into me from priv.students where uid = auth.uid();
-  select role into role_ from war.roles
-    where war.roles.student = (select id from priv.students where uid=auth.uid())
-      and country = me;
+  role_ := war.wallet_role_of((select id from priv.students where uid=auth.uid()));
   select * into req from war.budget_requests where id = p_id;
   if not found then perform priv.err('NOT_FOUND','요청을 찾을 수 없어요.'); end if;
   if req.country != me or req.role != role_ then
@@ -1967,9 +2005,7 @@ declare
 begin
   select country_id, (select turn from war.game where id=1) into me, turn_
     from priv.students where uid = auth.uid();
-  select role into role_ from war.roles
-    where war.roles.student = (select id from priv.students where uid=auth.uid())
-      and country = me;
+  role_ := war.wallet_role_of((select id from priv.students where uid=auth.uid()));
   if role_ is null or role_ = 'chief' then
     perform priv.err('BAD_ROLE','합참의장은 반납하지 않아요.');
   end if;
@@ -2190,7 +2226,7 @@ begin
     'ok', true,
     'open', coalesce((select reflect_open from war.game where id = 1), false),
     'submitted', (select count(*) from war.reflections),
-    'total', (select count(*) from war.roles),
+    'total', (select count(distinct student) from war.roles),
     'counts', jsonb_build_array(
       (select coalesce(jsonb_object_agg(a1::text, n), '{}'::jsonb) from
         (select a1, count(*) n from war.reflections group by a1) x),

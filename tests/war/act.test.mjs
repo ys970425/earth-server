@@ -29,7 +29,8 @@ try {
     '자기 역할 허용 및 학생·나라·역할 반환');
   ok(await fail(act(army.uid, 'engineer'), 'ROLE_ONLY: 이 일은 공병사령관이(가) 해요'),
     '다른 역할 거절 및 cfg의 한글 이름');
-  ok(await fail(act(chief.uid, 'engineer'), 'ROLE_ONLY'), '5명 모둠 합참은 공병사령관이 있으면 거절');
+  result = await act(chief.uid, 'engineer');
+  ok(result.acting_as === 'engineer', '합참의장은 공병사령관이 있어도 언제나 공병 일을 할 수 있음 (새 규칙: 의장은 모든 역할)');
   result = await act(chief4.uid, 'engineer');
   ok(result.role === 'chief' && result.acting_as === 'engineer' && result.country === 2,
     '4명 모둠 합참은 담당자가 있어도 공병 허용');

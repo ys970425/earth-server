@@ -100,41 +100,103 @@
   }
 
   // ================= 역할 고르기 / 역할 바 =================
+  // 한 학생이 역할을 최대 2개까지 골라요 (결석한 친구를 돕기 위해). 합동참모의장은 어느 역할이든 언제나 할 수 있어요.
+  const myRoles = () => S.me?.my_roles || (S.me?.role ? [S.me.role] : []);
+  const pickerOn = () => !myRoles().length || !!S.picking;
+  const josa = name => { const t = String(name || '학생'); const c = t.charCodeAt(t.length - 1); return t + (c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 !== 0 ? '이' : '가'); };
+  const ROLE_HINT = {
+    chief: '예산·외교·무역을 맡고, 모든 역할을 도와요',
+    engineer: '건물을 짓고 고쳐요. 노동자를 움직여요',
+    army: '육군 병력을 지휘해요',
+    navy: '해군 병력을 지휘해요',
+    air: '공군 병력을 지휘해요',
+  };
+  async function refreshMe() { try { S.me = await WarAPI.rpc('war_me'); } catch (e) { console.error(e); } }
   async function pick(role) {
+    S.pickMsg = null;
     try { await WarAPI.rpc('war_choose_role', { p_role: role }); }
-    catch (e) { console.error(e); return showError(friendly(e)); }
-    try { S.me = await WarAPI.rpc('war_me'); } catch (e) { console.error(e); return showError(friendly(e)); }
+    catch (e) {
+      console.error(e); S.pickMsg = friendly(e);
+      await refreshMe(); renderRoleBar(); renderNav(); renderView(); return;
+    }
+    await refreshMe();
+    S.picking = myRoles().length < 2;   // 하나만 골랐으면 두 번째를 더 고를 수 있게 이 화면에 머물러요. 2개를 다 고르면 바로 시작
+    if (!S.picking) return startPlaying();
+    renderRoleBar(); renderNav(); renderView();
+  }
+  function startPlaying() {
+    S.picking = false; S.pickMsg = null;
     S.tab = null; S.selUnit = null; S.reach = null; S.view = 'map'; S.deputy = null;
     S.missions = null; loadMissions();
+    renderRoleBar(); renderNav(); renderView();
+  }
+  // 위쪽 역할 바: 내 역할(최대 2개) 사이를 바로 바꿔요. 의장이면 다른 역할도 대신 할 수 있어요
+  async function switchRole(key) {
+    const mine = myRoles();
+    if (mine.includes(key)) {
+      S.deputy = null;
+      if (S.me.role !== key) {
+        S.me.role = key; S.me.menus = (S.me.role_menus || {})[key] || S.me.menus;
+        try { await WarAPI.rpc('war_set_active_role', { p_role: key }); } catch (e) { console.error(e); }   // 예산 지갑이 이 역할 것을 쓰게
+      }
+    } else if (mine.includes('chief')) {
+      S.deputy = key;
+    }
+    S.selUnit = null; S.reach = null;
     renderRoleBar(); renderNav(); renderView();
   }
   function renderRoleBar() {
     const bar = $('#war-role-bar'); if (!bar) return;
     bar.innerHTML = '';
     window.WAR_ROLE = actingRole() || 'common';
-    const me = S.me, myRole = me.role, acting = actingRole();
+    if (pickerOn()) { bar.style.display = 'none'; return; }
+    bar.style.display = '';
+    const mine = myRoles(), isChief = mine.includes('chief'), acting = actingRole();
     for (const r of ALL_ROLES) {
-      const info = (me.roles || []).find(x => x.key === r.key);
-      const noSeat = !info;
-      const taken = !myRole && !noSeat && !!info.nick;
-      const isActing = acting === r.key;
-      const isMe = myRole === r.key;
-      let onclick = null;
-      if (!myRole && !taken && !noSeat) onclick = () => pick(r.key);
-      else if (myRole === 'chief') onclick = () => {
-        S.deputy = r.key === myRole ? null : r.key;
-        renderRoleBar(); renderNav(); renderView();
-      };
-      const disabled = (noSeat || (myRole && myRole !== 'chief') || (!myRole && taken)) ? '' : null;
+      const info = (S.me.roles || []).find(x => x.key === r.key);
+      const isMine = mine.includes(r.key), canUse = isMine || isChief, isActing = acting === r.key;
       bar.append(h('button', {
-        class: 'war-role-btn' + (isActing ? ' on' : '') + (isMe && !isActing ? ' my' : ''),
+        class: 'war-role-btn' + (isActing ? ' on' : '') + (isMine && !isActing ? ' my' : ''),
         style: { '--rc': ROLE_COLORS[r.key] || '#888' },
-        disabled,
-        onclick,
-        title: !myRole && taken && info ? (info.nick + ' 님이 맡았어요') : null,
+        disabled: canUse ? null : '',
+        onclick: canUse ? () => switchRole(r.key) : null,
+        title: isMine ? '내 역할' : isChief ? '의장은 이 역할 일도 할 수 있어요' : (info && info.nick ? josa(info.nick) + ' 맡았어요' : ''),
       }, h('span', { class: 'role-icon' }, ROLE_ICONS[r.key] || '?'),
          h('span', { class: 'role-name' }, r.name)));
     }
+    if (mine.length < 2) bar.append(h('button', {
+      class: 'war-role-btn war-role-add', title: '역할을 하나 더 골라요 (최대 2개)',
+      onclick: () => { S.picking = true; S.pickMsg = null; renderRoleBar(); renderNav(); renderView(); },
+    }, h('span', { class: 'role-icon' }, '＋'), h('span', { class: 'role-name' }, '역할 더')));
+  }
+  // 역할 고르기 화면: 큰 카드 5개. 다른 친구가 고른 역할은 회색(같은 나라 안에서만 보여요)
+  function renderPicker(view) {
+    const me = S.me, mine = myRoles(), full = mine.length >= 2, four = (me.country?.size || 5) <= 4;
+    const cards = ALL_ROLES.map(r => {
+      const info = (me.roles || []).find(x => x.key === r.key) || {};
+      const isMine = mine.includes(r.key), taken = !!info.nick && !isMine;
+      const noEng = r.key === 'engineer' && four;
+      const off = isMine || taken || noEng || full;
+      const note = isMine ? '✓ 내가 골랐어요' : taken ? josa(info.nick) + ' 선택함' : noEng ? '4명 모둠은 의장이 함께 해요' : full ? '2개를 다 골랐어요' : '눌러서 고르기';
+      return h('button', {
+        class: 'war-pick-card' + (isMine ? ' mine' : '') + (taken ? ' taken' : ''),
+        style: { '--rc': ROLE_COLORS[r.key] || '#888' },
+        disabled: off ? '' : null,
+        'data-role': r.key,
+        onclick: off ? null : () => pick(r.key),
+      }, h('span', { class: 'pc-icon' }, ROLE_ICONS[r.key] || '?'),
+         h('span', { class: 'pc-name' }, r.name),
+         h('span', { class: 'pc-hint' }, ROLE_HINT[r.key] || ''),
+         h('span', { class: 'pc-note' }, note));
+    });
+    view.append(h('div', { class: 'war-picker' },
+      h('h2', {}, '내 역할을 골라요 · 최대 2개'),
+      h('p', { class: 'war-picker-sub' }, mine.length
+        ? '지금 ' + mine.length + '개 골랐어요. ' + (full ? '다 골랐어요!' : '하나 더 골라도 되고, 바로 시작해도 돼요.')
+        : '친구가 못 오는 날을 위해 2개까지 고를 수 있어요.'),
+      h('div', { class: 'war-picker-grid' }, cards),
+      S.pickMsg ? h('div', { class: 'war-msg' }, S.pickMsg) : null,
+      mine.length ? h('button', { class: 'primary big', id: 'war-start-btn', onclick: startPlaying }, '시작하기') : null));
   }
 
   // ================= 메뉴 바 / 뷰 전환 =================
@@ -162,6 +224,7 @@
   function renderNav() {
     const el = $('#war-nav'); if (!el) return;
     el.innerHTML = '';
+    if (pickerOn()) return;
     const role = actingRole();
     const is4Group = (S.me?.country?.size || 5) <= 4;
     const tabs = NAV.filter(n => {
@@ -179,6 +242,7 @@
   function renderView() {
     const view = $('#war-view'); if (!view) return;
     view.innerHTML = '';
+    if (pickerOn()) return renderPicker(view);
     if (S.view === 'budget')    return renderBudgetView(view);
     if (S.view === 'requests')  return renderRequestsView(view);
     if (S.view === 'request')   return renderRequestView(view);
@@ -208,11 +272,12 @@
       { color: (R.TYPES[c.type] || {}).color || '#888888', type: c.type, name: c.name, flag_url: null }]));
     S.map = WarHexMap.create(canvas, { onTile });
     S.map.setData({ tiles: S.tiles, cities: S.cities, units: S.units, countries, markets: S.markets, all: true, tintUnits: true });
+    if (!S.centered && S.cities.length) { S.centered = true; goCapital(); }   // 역할 고르는 동안은 지도가 없어서, 지도가 처음 뜰 때 수도로 가요
     renderTabs();
   }
   function goCapital() {
     const cap = S.cities.find(x => x.kind === 'capital' && x.country === S.me.country.id);
-    if (cap) S.map.centerOn(cap.tile, 0.6);
+    if (cap && S.map) S.map.centerOn(cap.tile, 0.6);
   }
   function onTile(id) {
     const sel = S.units.find(u => u.id === S.selUnit);
@@ -267,7 +332,7 @@
           h('b', {}, kindLabel(u.kind)), h('span', {}, '체력 ' + u.hp),
           h('span', { class: 'muted' }, '남은 이동 ' + (u.moves_left ?? 0)))))
         : h('p', { class: 'muted' }, '내가 조종하는 병력이 없어요.'));
-      if (['army', 'navy', 'air'].includes(role) && S.me.role === role && list.length) {
+      if (['army', 'navy', 'air'].includes(role) && myRoles().includes(role) && list.length) {
         body.append(h('div', { class: 'panel-title' }, '지휘권 넘기기'),
           h('div', { class: 'war-units-list' }, list.map(u =>
             h('div', { class: 'war-unit-row' },
@@ -988,11 +1053,11 @@
       if (S.selUnit && !S.units.some(u => u.id === S.selUnit)) clearUnit();
     }
     if (data.cities) { S.cities = data.cities; if (S.map) S.map.setData({ cities: S.cities }); }
-    if (!S.centered && S.cities.length) { S.centered = true; goCapital(); }
+    if (!S.centered && S.map && S.cities.length) { S.centered = true; goCapital(); }
     if (data.game) { S.game = data.game; renderRoleBar(); renderNav(); }
     if (data.market_stock || data.markets || data.diplomacy || data.offers || data.game) renderTabs();
     if (data.country) {
-      if (data.country.roles) { S.meCountryRoles = data.country.roles; S.me.roles = data.country.roles; renderRoleBar(); }
+      if (data.country.roles) { S.meCountryRoles = data.country.roles; S.me.roles = data.country.roles; renderRoleBar(); if (pickerOn()) renderView(); }
       if (data.country.coin != null) S.country = data.country;
       renderTabs();
     }

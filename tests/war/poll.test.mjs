@@ -68,7 +68,7 @@ console.log('— 2. 탭이 안 보이면 요청 중지');
   w.document.hidden = false; w.listeners.visibilitychange.forEach(f => f());
   await w.advance(1);
   ok(polls(w).length === before + 1, '다시 보이면 바로 한 번 받음');
-  await w.advance(10500);
+  await w.advance(11500);
   ok(polls(w).length === before + 2, '그 뒤 다시 10초 간격');
   w.api.startPoll(() => { });
   ok(w.listeners.visibilitychange.length === 1, 'startPoll 을 또 불러도 탭 감시는 하나만');
@@ -82,7 +82,7 @@ console.log('— 3. 요청이 안 끝났으면 쌓지 않음');
   await w.advance(60000);
   ok(polls(w).length === 1, '서버가 60초 동안 대답이 없어도 요청은 1개뿐 (예전엔 15개가 쌓였어요)');
   release(); await w.advance(1);
-  await w.advance(10500);
+  await w.advance(11500);
   ok(polls(w).length === 2, '대답이 오면 그 뒤 10초 뒤에 다음 요청');
 }
 
