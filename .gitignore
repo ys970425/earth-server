@@ -15,3 +15,6 @@ app/war/preview/*real*
 
 # 실행 때 만들어지는 설치 파일 (선생님 PC에만 있어요)
 dist/
+
+# 부하 시험 설정 (시험장 주소·키·비밀번호가 들어가요)
+tools/war/load-test.config.json

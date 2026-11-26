@@ -323,8 +323,8 @@ begin
     war.roles, war.wallets, war.city_facilities, war.diplomacy, war.offers,
     war.markets, war.market_stock, war.grants, war.versions, war.mission_done,
     war.intel, war.reflections;
-  insert into war.game(id, turn, imported_at)
-    select id, turn, now() from public.game;
+  insert into war.game(id, turn, imported_at, import_turn)
+    select id, turn, now(), turn from public.game;
   insert into war.countries
     select id, type, name, flag_url, emblem_url, coin, happy, techs, discovered, explored
     from priv.countries;
@@ -524,9 +524,42 @@ language plpgsql security definer set search_path = war, priv, public as $$
 begin
   perform priv.need_admin();
   return jsonb_build_object('grants', (select coalesce(jsonb_agg(to_jsonb(g) order by g.country, g.branch), '[]')
-    from war.grants g));
+    from war.grants g), 'started', war.game_started());
 end $$;
 revoke all on function war.admin_grants() from public;
+
+-- 게임이 시작됐나: 가져온 뒤 턴이 올라갔거나, 학생이 역할을 골랐거나, 미션 기록이 있으면 시작된 것 (가져오기를 다시 하면 이 기록이 사라져요)
+create or replace function war.game_started() returns boolean
+language sql stable as $$
+  select coalesce((select turn > coalesce(import_turn, turn) from war.game where id = 1), false)
+    or exists (select 1 from war.roles) or exists (select 1 from war.mission_done)
+$$;
+revoke all on function war.game_started() from public;
+
+-- 가져오기 (관제실 화면용): 게임이 시작된 뒤에는 「게임 지우기」를 한 번 더 입력해야 해요.
+create or replace function public.war_admin_import(p_confirm text, p_erase text) returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+begin
+  perform priv.need_admin();
+  if war.game_started() and p_erase is distinct from '게임 지우기' then
+    perform priv.err('NEED_ERASE', '게임이 이미 시작됐어요. 「게임 지우기」라고 한 번 더 입력해야 가져올 수 있어요');
+  end if;
+  return war.admin_import(p_confirm);
+end $$;
+revoke all on function public.war_admin_import(text, text) from public;
+
+-- 교사 로그인: 무역 관제실 없이 전쟁 관제실에서 바로 비밀번호로 들어가기 (무역 admin_login 을 그대로 불러요)
+create or replace function public.war_admin_login(p_pw text) returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+begin
+  return public.admin_login(p_pw);
+end $$;
+revoke all on function public.war_admin_login(text) from public;
+do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=r) then
+    execute format('grant execute on function public.war_admin_import(text, text) to %I', r);
+    execute format('grant execute on function public.war_admin_login(text) to %I', r);
+  end if; end loop; end $$;
 
 create or replace function public.war_admin_import(p_confirm text) returns jsonb
 language sql security definer set search_path = war, priv, public as $$
@@ -674,6 +707,28 @@ do $$ declare r text; begin foreach r in array array['anon','authenticated'] loo
     execute format('grant execute on function public.war_set_active_role(text) to %I', r);
   end if; end loop; end $$;
 revoke all on function public.war_choose_role(text) from public;
+-- 내가 고른 역할 해제 (카드를 다시 누르면). 지갑·대기 중인 요청은 역할에 붙어 있어서 그대로 남아요.
+create or replace function public.war_release_role(p_role text) returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+declare s priv.students; n int;
+begin
+  select * into s from priv.students where uid = auth.uid();
+  if not found then perform priv.err('NO_AUTH', '접속 정보가 없어요. 새로고침해 주세요.'); end if;
+  perform war.need_in_war(s.id);
+  perform pg_advisory_xact_lock(7770000 + s.id);
+  delete from war.roles where student = s.id and role = p_role;
+  if not found then perform priv.err('NOT_MY_ROLE', '내가 고른 역할이 아니에요'); end if;
+  -- 남은 역할은 첫 번째로 당기고 지금 쓰는 역할로
+  update war.roles set slot = 1, active = true where student = s.id;
+  select count(*) into n from war.roles where student = s.id;
+  perform war.bump('country', s.country_id);
+  return jsonb_build_object('ok', true, 'count', n);
+end $$;
+revoke all on function public.war_release_role(text) from public;
+do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=r) then
+    execute format('grant execute on function public.war_release_role(text) to %I', r);
+  end if; end loop; end $$;
 
 -- 바뀐 것만 받기 (설계 1-3): p_known 예 {"game":3,"map":5,"units":2,"cities":1,"diplomacy":1,"country":4,"notice":0}
 -- country는 우리 나라의 바뀜 번호. 값이 없거나 0이면 그 영역 전체를 돌려준다
@@ -721,7 +776,7 @@ begin
   end if;
   -- map: 바뀐 칸만 [id, terrain, res, owner, imp, imp_ruined]. 처음엔 전체. 시장 칸(공개 정보)도 함께
   k := (known->>'map')::bigint;
-  if k is null or k = 0 or k is distinct from v_map then
+  if k is null or k is distinct from v_map then   -- (예전에는 k=0 도 전체를 다시 보냈어요: 지도가 한 번도 안 바뀐 동안 10초마다 1120칸이 계속 갔어요)
     out := out || jsonb_build_object('map', (select coalesce(jsonb_agg(
       jsonb_build_array(id, terrain, res, owner, imp, imp_ruined) order by id), '[]'::jsonb)
       from war.tiles where k is null or k = 0 or ver > k),
@@ -2292,6 +2347,114 @@ revoke all on function public.war_admin_reflect_export() from public;
 do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
   if exists(select 1 from pg_roles where rolname=r) then
     execute format('grant execute on function public.war_admin_reflect_export() to %I',r);
+  end if; end loop; end $$;
+
+-- 전쟁 앱 주소로 바로 들어오기: 무역 앱을 거치지 않고 나라 → 자리(닉네임) 고르기. 접속 연결은 무역 앱과 똑같이 priv.students.uid 에 해요.
+-- (무역 함수 join_student / get_me 를 그대로 불러요. 이미 연결된 학생은 war_me 가 바로 통과해서 이 함수들을 안 써요.)
+create or replace function public.war_entry_countries() returns jsonb
+language sql stable security definer set search_path = war, priv, public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', priv.cname(c.id), 'type', c.type) order by c.id), '[]'::jsonb)
+  from priv.countries c
+$$;
+create or replace function public.war_entry_roster(p_country int) returns jsonb
+language sql stable security definer set search_path = war, priv, public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'nick', s.nickname, 'taken', s.uid is not null) order by s.no, s.id), '[]'::jsonb)
+  from priv.students s where s.country_id = p_country and not war.is_excluded(s.id)
+$$;
+create or replace function public.war_entry_join(p_student int, p_nick text default null) returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+begin
+  if auth.uid() is null then perform priv.err('NO_AUTH', '접속 정보가 없어요. 새로고침해 주세요.'); end if;
+  if war.is_excluded(p_student) then perform priv.err('NO_STUDENT', '자리를 찾을 수 없어요.'); end if;
+  return public.join_student(p_student, p_nick);
+end $$;
+create or replace function public.war_entry_me() returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+begin
+  return public.get_me();
+end $$;
+revoke all on function public.war_entry_countries() from public;
+revoke all on function public.war_entry_roster(int) from public;
+revoke all on function public.war_entry_join(int, text) from public;
+revoke all on function public.war_entry_me() from public;
+do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=r) then
+    execute format('grant execute on function public.war_entry_countries() to %I', r);
+    execute format('grant execute on function public.war_entry_roster(int) to %I', r);
+    execute format('grant execute on function public.war_entry_join(int, text) to %I', r);
+    execute format('grant execute on function public.war_entry_me() to %I', r);
+  end if; end loop; end $$;
+
+-- 전자칠판용 교사 읽기 함수. 아무것도 바꾸지 않아요 (읽기만). 이름·모양은 docs/tasks/board-api.md
+-- p_known: 칠판이 이미 가진 번호 예 {"map":5,"units":2,"cities":1}. 번호가 같으면 그 부분은 안 보내요(지도 칸은 바뀐 칸만). 없으면 전부.
+-- 실명은 없어요 (닉네임만).
+create or replace function public.war_admin_board(p_known jsonb default null) returns jsonb
+language plpgsql stable security definer set search_path = war, priv, public as $$
+declare
+  known jsonb := coalesce(p_known, '{}'::jsonb);
+  wcfg jsonb := war.cfg();
+  vers jsonb;
+  v_map bigint; v_units bigint; v_cities bigint; v_dip bigint; v_markets bigint;
+  k bigint;
+  out jsonb;
+begin
+  perform priv.need_admin();
+  vers := coalesce((select jsonb_object_agg(area, ver) from war.versions where country = 0), '{}'::jsonb);
+  v_map := coalesce((vers->>'map')::bigint, 0); v_units := coalesce((vers->>'units')::bigint, 0);
+  v_cities := coalesce((vers->>'cities')::bigint, 0); v_dip := coalesce((vers->>'diplomacy')::bigint, 0);
+  v_markets := coalesce((vers->>'markets')::bigint, 0);
+  out := jsonb_build_object('versions', vers || jsonb_build_object('map', v_map, 'units', v_units, 'cities', v_cities, 'diplomacy', v_dip, 'markets', v_markets));
+  out := out || jsonb_build_object(
+    'game', (select jsonb_build_object('turn', turn, 'turn_seconds', turn_seconds, 'turn_end', turn_end,
+      'paused', paused, 'combat_on', combat_on, 'started', war.game_started()) from war.game where id = 1),
+    -- 나라 요약: 코인·땅·도시·병력(병과별)·역할 채움 (한 번에 작아서 늘 보내요)
+    'countries', (select coalesce(jsonb_agg(jsonb_build_object(
+        'id', c.id, 'name', coalesce(c.name, priv.cname(c.id)), 'type', c.type, 'coin', c.coin,
+        'tiles', (select count(*) from war.tiles t where t.owner = c.id),
+        'cities', (select count(*) from war.cities x where x.country = c.id),
+        'capital_hp', (select x.hp from war.cities x where x.country = c.id and x.kind = 'capital' limit 1),
+        'capital_max_hp', (select x.max_hp from war.cities x where x.country = c.id and x.kind = 'capital' limit 1),
+        'capital_besieged', coalesce((select x.besieged from war.cities x where x.country = c.id and x.kind = 'capital' limit 1), false),
+        'units', (select coalesce(jsonb_object_agg(br, n), '{}'::jsonb) from (
+            select coalesce(wcfg->'UNITS'->u.kind->>'branch', wcfg->'BRANCH'->>u.kind, 'civil') br, count(*) n
+            from war.units u where u.country = c.id group by 1) b),
+        'group_size', war.group_size(c.id),
+        'roles', (select coalesce(jsonb_agg(jsonb_build_object('role', r.role, 'nick', coalesce(s.nickname, '학생'), 'absent', r.absent) order by r.slot, r.role), '[]'::jsonb)
+            from war.roles r join priv.students s on s.id = r.student where r.country = c.id)
+      ) order by c.id), '[]'::jsonb) from war.countries c));
+  k := (known->>'diplomacy')::bigint;
+  if k is null or k is distinct from v_dip then
+    out := out || jsonb_build_object('diplomacy', (select coalesce(jsonb_agg(jsonb_build_object(
+      'a', d.a, 'b', d.b, 'status', d.status, 'no_war_until', d.no_war_until) order by d.a, d.b), '[]'::jsonb) from war.diplomacy d));
+  end if;
+  k := (known->>'units')::bigint;
+  if k is null or k is distinct from v_units then
+    out := out || jsonb_build_object('units', (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', u.id, 'country', u.country, 'kind', u.kind, 'tile', u.tile_id, 'hp', u.hp, 'commander', u.commander) order by u.id), '[]'::jsonb) from war.units u));
+  end if;
+  k := (known->>'cities')::bigint;
+  if k is null or k is distinct from v_cities then
+    out := out || jsonb_build_object('cities', (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', x.id, 'tile', x.tile_id, 'kind', x.kind, 'country', x.country, 'name', x.name, 'hp', x.hp, 'max_hp', x.max_hp,
+      'besieged', x.besieged, 'buildings', x.buildings) order by x.id), '[]'::jsonb) from war.cities x));
+  end if;
+  k := (known->>'map')::bigint;
+  if k is null or k is distinct from v_map then   -- (예전에는 k=0 도 전체를 다시 보냈어요: 지도가 한 번도 안 바뀐 동안 10초마다 1120칸이 계속 갔어요)
+    out := out || jsonb_build_object('map', (select coalesce(jsonb_agg(
+      jsonb_build_array(t.id, t.terrain, t.res, t.owner, t.imp, t.imp_ruined) order by t.id), '[]'::jsonb)
+      from war.tiles t where k is null or k = 0 or t.ver > k));
+  end if;
+  k := (known->>'markets')::bigint;
+  if k is null or k is distinct from v_markets then
+    out := out || jsonb_build_object('markets', (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', m.id, 'tile', m.tile_id, 'art', m.art, 'name', m.name) order by m.id), '[]'::jsonb) from war.markets m));
+  end if;
+  return out;
+end $$;
+revoke all on function public.war_admin_board(jsonb) from public;
+do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=r) then
+    execute format('grant execute on function public.war_admin_board(jsonb) to %I', r);
   end if; end loop; end $$;
 
 -- war 표는 학생(anon·authenticated)이 직접 읽거나 쓰지 못해요. 모든 게임 함수가 security definer 라서 함수만 통해 접근해요.

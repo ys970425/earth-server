@@ -20,6 +20,20 @@
       realtime: { params: { eventsPerSecond: 5 } }
     });
   }
+  // 전쟁 앱 주소로 바로 들어와도 접속 정보(익명 로그인)를 만들어요. 무역 앱과 같은 저장 위치(earth-trade-auth)라서 이미 접속한 기기는 그대로 이어져요.
+  const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  async function ensureSession() {
+    if (mode || !sb) return;
+    try {
+      const { data, error } = await within(sb.auth.getSession(), 6000);
+      if (!error && data && data.session) return;
+    } catch (e) {
+      try { localStorage.removeItem('earth-trade-auth'); } catch (x) { }
+      try { await within(sb.auth.signOut({ scope: 'local' }), 3000); } catch (x) { }
+    }
+    const r = await within(sb.auth.signInAnonymously(), 12000);
+    if (r.error) throw new Error('접속에 실패했어요. 인터넷 연결을 확인해 주세요.');
+  }
   function cleanError(e) {
     const msg = (e && (e.message || e.details || e.hint)) || String(e);
     const m = msg.match(/^[A-Z_]+:\s*(.*)$/s);
@@ -87,5 +101,5 @@
   }
   function stopPoll() { onPoll = null; clearTimeout(timer); timer = 0; }
 
-  window.WarAPI = { mode, rpc, startPoll, stopPoll, pollNow, get country() { return myCountry; } };
+  window.WarAPI = { mode, ensureSession, rpc, startPoll, stopPoll, pollNow, get country() { return myCountry; } };
 })();

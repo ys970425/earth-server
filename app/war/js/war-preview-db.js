@@ -38,6 +38,12 @@ async function open() {
     }
     const student = students[0];
     uid = student.uid;
+    if (params.get('entry') === '1') {   // 전쟁 앱 입구(나라·닉네임 고르기) 시험용: 아직 접속하지 않은 기기처럼 열어요
+      uid = crypto.randomUUID();
+      await db.query('update priv.students set uid = null where id = $1', [student.id]);
+      await db.query("select set_config('request.uid', $1, false)", [uid]);
+      return db;
+    }
     await db.query('delete from war.roles where student = $1', [student.id]);
     if (role) {
       await db.query('delete from war.roles where country = $1 and role = $2', [country, role]);

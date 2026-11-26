@@ -1,0 +1,63 @@
+/* 전자칠판 관전 모드 (1920×1080) — 교실 뒤에서도 보이는 큰 글씨 · 도트 느낌 · 무역게임 스타일
+   읽기 전용(버튼 없음). 학생 실명은 표시하지 않아요 (나라 이름만). */
+:root { --wb-gold: #D4A400; --wb-ink: #141018; --wb-panel: rgba(20,16,40,.92); }
+.wb { margin: 0; background: #0B0F17; color: #FFF6E0; font-family: 'Galmuri11', 'Jua', 'Malgun Gothic', sans-serif; overflow: hidden; }
+.wb #wb-app { position: fixed; inset: 0; display: grid; grid-template-rows: 96px 1fr 88px; grid-template-columns: 1fr 430px;
+  grid-template-areas: "top top" "map cards" "ticker cards"; gap: 8px; padding: 8px 12px 40px; }
+.wb .credit-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 30px; display: flex; align-items: center; justify-content: flex-end;
+  padding: 0 14px; font-size: 15px; color: #9a8; background: rgba(10,12,18,.9); border-top: 1px solid rgba(255,249,238,.14); }
+
+/* 위: 턴 · 남은 시간 · 상태 */
+.wb-top { grid-area: top; display: flex; align-items: center; gap: 26px; background: var(--wb-panel);
+  border: 3px solid var(--wb-gold); border-radius: 14px; padding: 4px 22px; }
+.wb-title { font-family: 'Black Han Sans', sans-serif; font-size: 30px; letter-spacing: 1px; color: var(--wb-gold); }
+.wb-turn { font-size: 46px; font-weight: 700; white-space: nowrap; }
+.wb-time { font-family: 'Black Han Sans', sans-serif; font-size: 66px; line-height: 1; color: #FFE38A; min-width: 210px; text-align: center; }
+.wb-time.warn { color: #FF7A6B; }
+.wb-badges { display: flex; gap: 10px; margin-left: auto; }
+.wb-badge { font-size: 26px; padding: 8px 18px; border-radius: 10px; border: 3px solid rgba(255,249,238,.3); color: #EDE6D6; }
+.wb-badge.on-pause { border-color: #FFB74D; background: rgba(255,183,77,.16); }
+.wb-badge.on-lock { border-color: #90CAF9; background: rgba(144,202,249,.14); }
+.wb-badge.on-war { border-color: #FF6B5E; background: rgba(255,107,94,.14); }
+
+/* 가운데: 지도 */
+.wb-map { grid-area: map; position: relative; border: 3px solid rgba(226,184,92,.5); border-radius: 14px; overflow: hidden; background: #0B0F17; }
+.wb-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wb-map .wb-hint { position: absolute; left: 14px; bottom: 12px; font-size: 20px; color: #E8D9B0; background: rgba(10,12,18,.78);
+  border-radius: 8px; padding: 6px 12px; }
+.wb-war-legend { position: absolute; right: 14px; top: 12px; font-size: 22px; background: rgba(10,12,18,.78); border-radius: 8px; padding: 6px 12px; }
+
+/* 오른쪽: 나라별 카드 */
+.wb-cards { grid-area: cards; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.wb-cards h2 { margin: 0; font-size: 24px; color: var(--wb-gold); font-family: 'Black Han Sans', sans-serif; }
+.wb-card { display: grid; grid-template-columns: 64px 1fr; gap: 4px 12px; align-items: center;
+  background: var(--wb-panel); border: 3px solid var(--c, #888); border-radius: 12px; padding: 6px 12px; }
+.wb-card .flag { width: 56px; height: 40px; border-radius: 6px; border: 2px solid rgba(255,255,255,.5); object-fit: cover; background: var(--c); }
+.wb-card .flag.chip { display: grid; place-items: center; font-family: 'Black Han Sans', sans-serif; font-size: 26px; color: #fff; }
+.wb-card .name { font-size: 27px; font-weight: 700; white-space: nowrap; }
+.wb-card .stats { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 21px; }
+.wb-card .stats b { color: #FFE38A; }
+.wb-card .score { grid-column: 1 / 3; display: flex; align-items: baseline; gap: 8px; font-size: 22px; color: #CDE9B4; }
+.wb-card .score b { font-family: 'Black Han Sans', sans-serif; font-size: 34px; }
+.wb-card .score small { font-size: 16px; color: #9db98a; }
+.wb-card .miss { color: #FFD180; }
+
+/* 아래: 최근 사건 띠 */
+.wb-ticker { grid-area: ticker; position: relative; overflow: hidden; background: var(--wb-panel);
+  border: 3px solid rgba(226,184,92,.5); border-radius: 14px; display: flex; align-items: center; }
+.wb-ticker .label { flex: none; font-family: 'Black Han Sans', sans-serif; font-size: 24px; color: var(--wb-gold);
+  padding: 0 16px; border-right: 2px dashed rgba(226,184,92,.5); height: 100%; display: flex; align-items: center; }
+.wb-ticker .belt { flex: 1; overflow: hidden; height: 100%; display: flex; align-items: center; }
+.wb-ticker .run { display: flex; gap: 48px; padding-left: 24px; white-space: nowrap; animation: wb-run 36s linear infinite; }
+.wb-ticker .run span { font-size: 26px; color: #FFF3D6; }
+.wb-ticker .run span b { color: #FFE38A; }
+.wb-ticker .run span.war { color: #FF9C92; }
+.wb-ticker .run span.ally { color: #A5D6FF; }
+.wb-ticker .run span.cap { color: #CDE9B4; }
+.wb-ticker .quiet { font-size: 24px; color: #CBB992; padding-left: 24px; }
+@keyframes wb-run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+@media (max-width: 1500px) {
+  .wb #wb-app { grid-template-columns: 1fr 340px; }
+  .wb-time { font-size: 52px; }
+}

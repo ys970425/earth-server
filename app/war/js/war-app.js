@@ -76,23 +76,67 @@
   }
   async function start() {
     const qs = new URLSearchParams(location.search);
-    if (WarAPI.mode && !qs.has('as')) return pickCountryFirst();
+    if (WarAPI.mode && !qs.has('as') && qs.get('entry') !== '1') return pickCountryFirst();
+    if (!WarAPI.mode && WarAPI.ensureSession) { try { await WarAPI.ensureSession(); } catch (e) { return showError(e.message); } }
     if (WarAPI.mode) root.textContent = '미리보기를 준비하고 있어요 (몇 초 걸려요)';
     try { S.me = await WarAPI.rpc('war_me'); }
     catch (e) {
-      if (e.code === 'NO_AUTH') return needAuth();
+      if (e.code === 'NO_AUTH') return entryCountry();
       console.error(e); return showError(friendly(e));
     }
     try { main(); }
     catch (e) { console.error(e); showError(friendly(e)); }
   }
   const friendly = e => /^[A-Za-z0-9 .,:;'"()\-_[\]]+$/.test(e.message || '') ? '문제가 생겼어요. 새로고침해 주세요.' : e.message;
-  function needAuth() {
+  // 전쟁 앱 주소로 바로 들어오기: 나라 → 내 자리(닉네임) 고르기. 이미 연결된 기기는 여기로 오지 않고 바로 게임으로 가요.
+  function entryShell(...kids) {
     root.innerHTML = '';
-    root.append(h('div', { class: 'entry' },
-      h('h1', {}, '지구 서버: 전쟁의 시간'),
-      h('p', {}, '무역 앱에서 먼저 접속해 주세요. 같은 브라우저에서 접속하면 바로 이어져요.'),
-      h('a', { href: '../trade/index.html' }, h('button', { class: 'primary big' }, '무역 앱으로 가기'))));
+    root.append(h('div', { class: 'entry war-entry' }, h('h1', {}, '지구 서버: 전쟁의 시간'), ...kids));
+  }
+  async function entryCountry() {
+    let list;
+    try { list = await WarAPI.rpc('war_entry_countries'); } catch (e) { console.error(e); return showError(friendly(e)); }
+    entryShell(h('p', { class: 'muted' }, '우리 모둠의 나라를 눌러요'),
+      h('div', { class: 'war-pick-row' }, list.map(c => h('button', {
+        class: 'primary big war-pick-btn', 'data-country': c.id, onclick: () => entryRoster(c)
+      }, c.id + '. ' + c.name))));
+  }
+  async function entryRoster(c, msg) {
+    let seats;
+    try { seats = await WarAPI.rpc('war_entry_roster', { p_country: c.id }); } catch (e) { console.error(e); return showError(friendly(e)); }
+    entryShell(h('p', { class: 'muted' }, c.name + ' · 내 자리를 눌러요 (실제 이름은 쓰지 않아요)'),
+      msg ? h('div', { class: 'war-msg' }, msg) : null,
+      h('div', { class: 'war-pick-row' }, seats.map(st => h('button', {
+        class: 'war-pick-btn war-seat' + (st.taken ? '' : ' primary'), 'data-seat': st.id, disabled: st.taken ? '' : null,
+        onclick: () => st.nick ? entryJoin(c, st, st.nick) : entryNick(c, st),
+      }, st.taken ? st.nick || '학생' : st.nick || '닉네임을 정해요', h('small', { style: { display: 'block' } }, st.taken ? '들어와 있어요' : st.nick ? '다시 들어가기' : '새 자리')))),
+      h('button', { class: 'ghost', onclick: entryCountry }, '← 나라 다시 고르기'));
+  }
+  function entryNick(c, st) {
+    const inp = h('input', { type: 'text', maxlength: 8, placeholder: '2~8글자', id: 'war-nick-in' });
+    entryShell(h('p', {}, '게임에서 친구들에게 보일 닉네임을 지어요 (실제 이름 말고!)'), inp,
+      h('div', {}, h('button', { class: 'primary big', id: 'war-nick-ok', onclick: () => entryJoin(c, st, inp.value.trim()) }, '확인'),
+        h('button', { class: 'ghost', onclick: () => entryRoster(c) }, '← 뒤로')));
+    inp.focus();
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') $('#war-nick-ok').click(); });
+  }
+  async function entryJoin(c, st, nick) {
+    let r;
+    try { r = await WarAPI.rpc('war_entry_join', { p_student: st.id, p_nick: nick }); }
+    catch (e) { console.error(e); return entryRoster(c, friendly(e)); }
+    if (r.status === 'pending') return entryWaiting(c);
+    return start();   // 연결이 됐으니 war_me 부터 다시: 이제 바로 역할 고르기로 가요
+  }
+  function entryWaiting(c) {
+    entryShell(h('p', {}, '선생님이 확인하면 바로 들어가요. 잠깐만 기다려요.'));
+    const t = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const me = await WarAPI.rpc('war_entry_me');
+        if (me.status === 'joined') { clearInterval(t); start(); }
+        else if (me.status === 'none') { clearInterval(t); entryRoster(c); }
+      } catch (e) { console.error(e); }
+    }, 5000);
   }
   function showError(msg) {
     root.innerHTML = '';
@@ -112,6 +156,14 @@
     air: '공군 병력을 지휘해요',
   };
   async function refreshMe() { try { S.me = await WarAPI.rpc('war_me'); } catch (e) { console.error(e); } }
+  // 내가 고른 카드를 다시 누르면 해제
+  async function release(role) {
+    S.pickMsg = null;
+    try { await WarAPI.rpc('war_release_role', { p_role: role }); }
+    catch (e) { console.error(e); S.pickMsg = friendly(e); }
+    await refreshMe(); S.picking = true;
+    renderRoleBar(); renderNav(); renderView();
+  }
   async function pick(role) {
     S.pickMsg = null;
     try { await WarAPI.rpc('war_choose_role', { p_role: role }); }
@@ -176,14 +228,14 @@
       const info = (me.roles || []).find(x => x.key === r.key) || {};
       const isMine = mine.includes(r.key), taken = !!info.nick && !isMine;
       const noEng = r.key === 'engineer' && four;
-      const off = isMine || taken || noEng || full;
-      const note = isMine ? '✓ 내가 골랐어요' : taken ? josa(info.nick) + ' 선택함' : noEng ? '4명 모둠은 의장이 함께 해요' : full ? '2개를 다 골랐어요' : '눌러서 고르기';
+      const off = taken || noEng || (full && !isMine);
+      const note = isMine ? '✓ 내가 골랐어요 · 다시 누르면 해제' : taken ? josa(info.nick) + ' 선택함' : noEng ? '4명 모둠은 의장이 함께 해요' : full ? '2개를 다 골랐어요' : '눌러서 고르기';
       return h('button', {
         class: 'war-pick-card' + (isMine ? ' mine' : '') + (taken ? ' taken' : ''),
         style: { '--rc': ROLE_COLORS[r.key] || '#888' },
         disabled: off ? '' : null,
         'data-role': r.key,
-        onclick: off ? null : () => pick(r.key),
+        onclick: off ? null : () => (isMine ? release(r.key) : pick(r.key)),
       }, h('span', { class: 'pc-icon' }, ROLE_ICONS[r.key] || '?'),
          h('span', { class: 'pc-name' }, r.name),
          h('span', { class: 'pc-hint' }, ROLE_HINT[r.key] || ''),

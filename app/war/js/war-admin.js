@@ -119,7 +119,23 @@
     return e;
   }
 
+  // 교사 비밀번호로 바로 로그인 (무역 관제실과 같은 비밀번호·같은 접속 정보)
+  function loginForm(msg) {
+    const inp = h('input', { type: 'password', id: 'war-admin-pw', placeholder: '교사 비밀번호', autocomplete: 'current-password' });
+    const go = async () => {
+      try { await WarAPI.rpc('war_admin_login', { p_pw: inp.value }); start(); }
+      catch (e) { loginForm(e.message); }
+    };
+    root.innerHTML = '';
+    root.append(h('div', { class: 'entry' }, h('h1', {}, '전쟁 관제실'),
+      h('p', {}, '교사 비밀번호를 입력해 주세요.'), inp,
+      msg ? h('div', { class: 'war-msg bad' }, msg) : null,
+      h('div', {}, h('button', { class: 'primary big', id: 'war-admin-login', onclick: go }, '들어가기'))));
+    inp.focus();
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  }
   async function start() {
+    if (!WarAPI.mode) { try { await WarAPI.ensureSession(); } catch (e) { return showError(e.message); } }
     if (WarAPI.mode) root.textContent = '미리보기를 준비하고 있어요 (몇 초 걸려요)';
     let grants, roles, missions, students = [];
     try {
@@ -129,12 +145,7 @@
       students = await loadStudents();
     } catch (e) {
       if (e.code === 'NOT_ADMIN') {
-        root.innerHTML = '';
-        root.append(h('div', { class: 'entry' },
-          h('h1', {}, '전쟁 관제실'),
-          h('p', {}, '같은 브라우저에서 무역 관제실에 먼저 로그인해 주세요.'),
-          h('a', { href: '../trade/admin.html' }, h('button', { class: 'primary big' }, '무역 관제실로'))));
-        return;
+        return loginForm();
       }
       console.error(e);
       return showError(/^[A-Za-z0-9 .,:;'"()\-_[\]]+$/.test(e.message || '') ? '문제가 생겼어요. 새로고침해 주세요.' : e.message);
@@ -173,7 +184,7 @@
         h('td', {}, g.result === 'given' ? h('b', { class: 'good' }, '지급') : h('b', { class: 'bad' }, '건너뜀')),
         h('td', {}, g.reason || '-'))));
     page.append(h('div', { class: 'panel' }, h('div', { class: 'panel-title' }, '병과 지급 결과',
-      h('small', {}, '나라마다 육·해·공이 1부대씩은 있게 줘요')), gt.length ? gt : h('p', { class: 'muted' }, '기록이 없어요.')));
+      h('small', {}, '나라마다 육·해·공이 1부대씩은 있게 줘요')), grants.length ? gt : h('p', { class: 'muted' }, '기록이 없어요. 「무역 게임에서 가져오기」를 누르면 생겨요.')));
     // 역할 현황
     const roleRows = [];
     for (const r of roles) {
@@ -317,10 +328,17 @@
     const skip = unchecked();
     const word = prompt('가져오면 전쟁 데이터를 새로 시작해요.' + (skip.length ? ' (이번 전쟁에서 뺄 학생 ' + skip.length + '명)' : '') + ' 확인하려면 「초기화」라고 입력해 주세요.');
     if (word !== '초기화') { $('#import-result').textContent = '취소했어요. 정확히 「초기화」라고 입력해야 해요.'; return; }
-    let msg = '';
+    let msg = '', erase = null;
+    try {
+      const g = await WarAPI.rpc('war_admin_grants');
+      if (g.started) {
+        erase = prompt('⚠ 게임이 이미 시작됐어요. 가져오면 학생들이 고른 역할·진행 기록이 모두 지워져요. 정말 지우려면 「게임 지우기」라고 입력해 주세요.');
+        if (erase !== '게임 지우기') { $('#import-result').textContent = '취소했어요. 게임은 그대로예요.'; return; }
+      }
+    } catch (e) { $('#import-result').textContent = e.message; return; }
     try {
       if ($('#import-students')) await WarAPI.rpc('war_admin_set_excluded', { p_students: skip });   // 뺄 학생을 먼저 저장 (무역 데이터는 안 바뀌어요)
-      const r = await WarAPI.rpc('war_admin_import', { p_confirm: '초기화' });
+      const r = await WarAPI.rpc('war_admin_import', { p_confirm: '초기화', p_erase: erase });
       msg = '가져왔어요: 나라 ' + r.countries + ' · 칸 ' + r.tiles + ' · 병력 ' + r.units +
         ' · 지급 ' + r.grants + ' · 시설 배치 ' + r.facilities + (skip.length ? ' · 뺀 학생 ' + skip.length + '명' : '');
     } catch (e) { msg = e.message; }

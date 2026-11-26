@@ -48,7 +48,7 @@ try {
     await until(async () => (await cards(page)).some(x => x.mine), 20000);
     c = await cards(page);
     const f = c.find(x => x.role === firstRole);
-    ok(f.mine && /내가 골랐어요/.test(f.text) && f.off, '고른 카드는 「✓ 내가 골랐어요」·다시 못 누름');
+    ok(f.mine && /내가 골랐어요/.test(f.text) && !f.off, '고른 카드는 「✓ 내가 골랐어요」 · 다시 누르면 해제할 수 있게 눌림');
     ok(!!await page.$('#war-start-btn'), '하나 고르면 「시작하기」가 생김 (하나만 골라도 시작 가능)');
     ok(c.filter(x => !x.mine && !x.off).length >= 1, '아직 한 개 더 고를 수 있음');
     const second = c.find(x => !x.mine && !x.off && x.role !== 'chief' && x.role !== 'engineer').role;
@@ -84,6 +84,8 @@ try {
     ok(!!await until(() => page.$('.war-pick-card'), 10000), '「역할 더」를 누르면 다시 고르기 화면');
     const c2 = await cards(page);
     ok(c2.find(x => x.role === r).mine && c2.filter(x => x.mine).length === 1, '이미 고른 역할은 「내가 골랐어요」로 남아 있음');
+    await page.click(`.war-pick-card[data-role="${r}"]`);
+    ok(!!await until(async () => (await cards(page)).every(x => !x.mine) && !(await page.$('#war-start-btn')), 15000), '내가 고른 카드를 다시 누르면 해제됨 (시작하기도 사라짐)');
     ok(errors.length === 0, '콘솔 오류 없음', errors.slice(0, 2).join(' | '));
     await page.close();
   }

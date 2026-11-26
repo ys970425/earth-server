@@ -57,6 +57,7 @@ end $$;
 -- ---------------------------------------------------------------------
 alter table war.game add column if not exists turn_seconds int not null default 180;
 alter table war.game add column if not exists turn_end timestamptz;
+alter table war.game add column if not exists import_turn int;   -- 가져온 순간의 턴 (이보다 턴이 올라가면 게임이 시작된 것)
 alter table war.game add column if not exists paused boolean not null default false;
 alter table war.game add column if not exists combat_on boolean not null default true;
 alter table war.game add column if not exists paused_left int;   -- 일시정지 동안 맡아 둔 이번 턴의 남은 초 (재개하면 거기서부터 흘러요)
@@ -292,3 +293,11 @@ begin
     end if;
   end loop;
 end $$;
+
+-- 서버 부하 줄이기: 학생 폴링(war_poll)·행동 함수가 자주 읽는 조건에 인덱스 (여러 번 실행해도 안전)
+create index if not exists war_tiles_ver on war.tiles (ver);
+create index if not exists war_units_country on war.units (country);
+create index if not exists war_cities_country on war.cities (country);
+create index if not exists war_cities_tile on war.cities (tile_id);
+create index if not exists war_roles_country on war.roles (country);
+create index if not exists war_offers_to_pending on war.offers (to_c) where status = 'pending';
