@@ -14,11 +14,13 @@
 채팅에 붙여 넣지 말고, 파일에 직접 적어 주세요. (환경변수 `LOAD_URL`·`LOAD_KEY`·`LOAD_ADMIN_PW` 도 돼요.)
 
 ## 시험장 준비 (한 번)
-1. 시험장 SQL Editor에서 순서대로: 무역 설치(`supabase/trade_setup.sql`) → `dist/war-install/01-war-install.sql` → `02-postcheck.sql` (✅ 확인)
+1. 시험장 SQL Editor에서 순서대로 (파일은 `dist/war-install/` 아래): `staging/10-staging-trade-install.sql`(무역 설치) → `01-war-install.sql` → `02-postcheck.sql`(✅ 확인) → `staging/20-staging-seed.sql`(교사 비밀번호 `loadtest-2026` + 가짜 학생 30명. 진짜 학생 명단이 있으면 멈춰요). 자세한 순서: `staging/README.txt`
 2. Authentication → Sign In / Providers → **Allow anonymous sign-ins 켜기**. 같은 화면(Rate Limits)에서 **Anonymous users 시간당 한도를 100 이상으로** 올려요 (기본 30/시간/IP라서 학생 50명이 한 PC에서 들어가면 막혀요).
-3. 시험장 무역 게임을 지도가 만들어진 상태까지 진행해 두기(실제 수업 때처럼 `war_admin_import` 가 되는 상태).
+3. (위 시드가 무역 1단계·1턴까지 해 줘요.) 컴퓨터에서 `node tools/war/load-test.mjs --import` 로 전쟁 가져오기.
 
 ## 실행
+학생 30명으로 할 때(staging 시드): `--import` 한 번 → `--run --students 30`. 아래 `--seed` 는 학생 50명을 도구가 직접 넣는 다른 길이에요 (둘 중 하나만).
+
 ```
 set LOAD_CONFIRM=시험장
 node tools/war/load-test.mjs --seed          ← 가짜 학생 50명(시험학생1-1…) 등록 + 전쟁 가져오기. 시험장의 학생 명단을 지워요!

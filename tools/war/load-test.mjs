@@ -3,6 +3,7 @@
 //
 // 사용법 (자세한 순서는 docs/war-load-test.md):
 //   node tools/war/load-test.mjs --seed                     시험장에 가짜 학생 50명을 넣고 전쟁 데이터로 가져오기 (시험장의 학생 명단을 지워요!)
+//   node tools/war/load-test.mjs --import                   학생 명단은 두고 전쟁 가져오기만 (dist/war-install/staging/20-staging-seed.sql 실행 뒤)
 //   node tools/war/load-test.mjs --run [--students 50] [--minutes 10]
 //   node tools/war/load-test.mjs --self-test                가짜 DB(PGlite)로 도구 흐름만 점검 (네트워크 안 씀)
 //
@@ -183,6 +184,14 @@ async function seedTestProject(be, pw) {
   console.log(`가짜 학생 ${r1.count}명 등록 · 전쟁 가져오기 완료 (나라 ${r2.countries}, 병력 ${r2.units})`);
 }
 
+// 학생 명단은 그대로 두고 전쟁 가져오기만 (staging/20-staging-seed.sql 을 실행한 뒤에 쓰세요)
+async function importOnly(be, pw) {
+  const sess = await be.signIn();
+  await be.rpc(sess, 'admin_login', { p_pw: pw });
+  const r = await be.rpc(sess, 'war_admin_import', { p_confirm: '초기화' });
+  console.log(`전쟁 가져오기 완료 (나라 ${r.countries}, 병력 ${r.units})`);
+}
+
 // ---------- 실행 ----------
 function readConfig() {
   let cfg = {};
@@ -203,7 +212,8 @@ async function main() {
   if (SELF) { be = await fakeBackend(); pw = be.pw; }
   else { const c = readConfig(); be = realBackend(c.url, c.key); pw = c.pw; }
   if (has('--seed')) { await seedTestProject(be, pw); return 0; }
-  if (!has('--run') && !SELF) { console.log('--seed · --run · --self-test 중 하나를 골라 주세요. (맨 위 설명 참고)'); return 1; }
+  if (has('--import')) { await importOnly(be, pw); return 0; }
+  if (!has('--run') && !SELF) { console.log('--seed · --import · --run · --self-test 중 하나를 골라 주세요. (맨 위 설명 참고)'); return 1; }
 
   const stopAt = Date.now() + MINUTES * 60000;
   console.log(`부하 시험 시작: 학생 ${STUDENTS}명 · ${MINUTES}분 · 폴링 ${POLL_MS / 1000}초 · 행동 평균 ${ACTION_MS / 1000}초${SELF ? ' (가짜 DB, 빠르게)' : ''}`);
