@@ -74,6 +74,8 @@ async function fakeBackend() {
   const seed = await seedTradeState(ctx);
   for (const f of ['schema.sql', 'config.sql', 'functions.sql']) await ctx.db.exec(readFileSync(new URL('supabase/war/' + f, ROOT), 'utf8'));
   await ctx.rpc(seed.ADMIN, 'war_admin_import', '초기화');
+  // 시험용: 가짜 DB 에 본 서버 표시를 심으면 도구가 멈추는지 (LOAD_SELFTEST_PRODUCTION=1)
+  if (process.env.LOAD_SELFTEST_PRODUCTION === '1') await ctx.db.exec(readFileSync(new URL('dist/war-install/production/00-mark-production.sql', ROOT), 'utf8'));
   await ctx.db.query('update priv.students set uid = null, nickname = null where true');
   let chain = Promise.resolve();   // PGlite 는 연결이 하나라 줄을 세워요
   return {
@@ -193,11 +195,36 @@ async function importOnly(be, pw) {
 }
 
 // ---------- 실행 ----------
+// 본 서버(nation-server) 프로젝트 ref — 이 주소·키로는 무조건 멈춰요 (config.js 비교와 별개로 한 번 더)
+const REAL_REF = 'yadpnluvrdvpxultdibw';
+function assertNotRealServer(url, key) {
+  if (String(url || '').toLowerCase().includes(REAL_REF)) throw new Error(`본 서버(nation-server, ${REAL_REF}) 주소예요! 부하 시험은 시험장에서만 해요. 아무것도 보내지 않고 멈춰요.`);
+  if (String(key || '').startsWith('eyJ')) {
+    let ref = '';
+    try { ref = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString()).ref || ''; } catch { /* 모양 검사는 아래에서 */ }
+    if (ref === REAL_REF) throw new Error(`이 키는 본 서버(nation-server, ${REAL_REF}) 키예요! 시험장 키를 넣어 주세요. 아무것도 보내지 않고 멈춰요.`);
+  }
+}
+
+// 서버에 「본 서버인가요?」를 물어봐요 (dist/war-install/production/00-mark-production.sql 이 만든 war_is_production).
+// 참이면 멈추고, 함수가 없으면(시험장) 계속해요. 다른 오류는 확인할 수 없으니 멈춰요.
+async function assertNotProductionDb(be) {
+  let r;
+  try { r = await be.rpc(await be.signIn(), 'war_is_production', {}); }
+  catch (e) {
+    const m = String(e.message || e) + ' ' + String(e.json?.code || '') + ' ' + String(e.status || '');
+    if (/war_is_production|PGRST202|42883|404|does not exist|Could not find/i.test(m)) return;
+    throw new Error('본 서버인지 확인하지 못해서 멈춰요: ' + m.slice(0, 160));
+  }
+  if (r === true) throw new Error(`본 서버 표시(priv.production_marker)가 있는 프로젝트예요! 부하 시험은 시험장에서만 해요. 멈춰요.`);
+}
+
 function readConfig() {
   let cfg = {};
   const f = new URL('tools/war/load-test.config.json', ROOT);
   if (existsSync(f)) { try { cfg = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { throw new Error('load-test.config.json 을 읽을 수 없어요: ' + e.message); } }
   const url = process.env.LOAD_URL || cfg.url || '', key = process.env.LOAD_KEY || cfg.key || '', pw = process.env.LOAD_ADMIN_PW || cfg.adminPassword || '';
+  assertNotRealServer(url, key);   // 본 서버면 다른 검사보다 먼저 멈춰요
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(url)) throw new Error('시험장 주소(url)가 비어 있거나 https://〈프로젝트〉.supabase.co 모양이 아니에요. docs/war-load-test.md 를 보세요.');
   if (!key) throw new Error('공개 키(key)가 비어 있어요. 시험장 프로젝트의 anon/publishable 키를 넣어 주세요.');
   if (!(key.startsWith('sb_publishable_') || key.startsWith('eyJ'))) throw new Error('공개 키 모양이 아니에요 (sb_publishable_… 또는 anon JWT).');
@@ -209,8 +236,9 @@ function readConfig() {
 
 async function main() {
   let be, pw;
-  if (SELF) { be = await fakeBackend(); pw = be.pw; }
+  if (SELF) { be = await fakeBackend(); pw = be.pw; await assertNotProductionDb(be); }
   else { const c = readConfig(); be = realBackend(c.url, c.key); pw = c.pw; }
+  await assertNotProductionDb(be);   // 본 서버 표시(priv.production_marker)가 있는 DB 면 무조건 멈춰요
   if (has('--seed')) { await seedTestProject(be, pw); return 0; }
   if (has('--import')) { await importOnly(be, pw); return 0; }
   if (!has('--run') && !SELF) { console.log('--seed · --import · --run · --self-test 중 하나를 골라 주세요. (맨 위 설명 참고)'); return 1; }

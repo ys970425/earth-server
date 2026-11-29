@@ -15,6 +15,10 @@
 
 ## 시험장 준비 (한 번)
 1. 시험장 SQL Editor에서 순서대로 (파일은 `dist/war-install/` 아래): `staging/10-staging-trade-install.sql`(무역 설치) → `01-war-install.sql` → `02-postcheck.sql`(✅ 확인) → `staging/05-mark-staging.sql`(시험장 표시, **프로젝트 이름 확인 후에만**) → `staging/15-staging-reset.sql`(옛 명단·기록 지우기, 표시 없으면 멈춤) → `staging/20-staging-seed.sql`(교사 비밀번호 `loadtest-2026` + 가짜 학생 25명). 자세한 순서: `staging/README.txt`
+   - 05·15·20 은 맨 위 `set_config('earth.project_ref', '', false)` 따옴표 안에 **지금 주소창의 프로젝트 ref**(…/project/〈ref〉)를 넣어야 일해요. 비우거나 본 서버 ref(`yadpnluvrdvpxultdibw`)이면 아무것도 안 바꾸고 멈춰요. 본 서버 국기 그림이 저장소에 있거나(15·20·05), 진짜 학생이 전쟁 역할을 고른 곳(05)이어도 멈춰요.
+   - 부하 시험 도구도 본 서버 주소·키면 아무것도 보내지 않고 멈춰요.
+   - 본 서버에는 `dist/war-install/production/00-mark-production.sql` 로 **본 서버 표시(priv.production_marker)** 를 심어 둬요. 이 표시가 있으면 staging 05·10·15·20 과 부하 시험 도구(`war_is_production()` 으로 물어봐요)가 무조건 멈춰요.
+   - 사고 복구: `node tools/war/build-trade-restore-sql.mjs "백업.json"` → `dist/war-install/recovery/trade-restore.sql` (실명 포함, 깃 제외). 증명: `npm run test:war:recovery`
 2. Authentication → Sign In / Providers → **Allow anonymous sign-ins 켜기**. 같은 화면(Rate Limits)에서 **Anonymous users 시간당 한도를 100 이상으로** 올려요 (기본 30/시간/IP라서 학생 25명이 한 PC에서 들어가면 막혀요).
 3. (위 시드가 무역 1단계·1턴까지 해 줘요.) 컴퓨터에서 `node tools/war/load-test.mjs --import` 로 전쟁 가져오기.
 
