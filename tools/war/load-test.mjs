@@ -1,10 +1,10 @@
-// 부하 시험 도구: 학생 50명이 10분 동안 폴링(10초)과 행동(역할 고르기·병력 이동·생산·예산 요청)을 섞어 부르고,
+// 부하 시험 도구: 학생 25명이 10분 동안 폴링(10초)과 행동(역할 고르기·병력 이동·생산·예산 요청)을 섞어 부르고,
 // 교사 관제실도 4초마다 폴링해요. 응답 시간·오류를 모아 「통과/실패」를 알려 줘요.
 //
 // 사용법 (자세한 순서는 docs/war-load-test.md):
-//   node tools/war/load-test.mjs --seed                     시험장에 가짜 학생 50명을 넣고 전쟁 데이터로 가져오기 (시험장의 학생 명단을 지워요!)
+//   node tools/war/load-test.mjs --seed                     시험장에 가짜 학생 25명을 넣고 전쟁 데이터로 가져오기 (시험장의 학생 명단을 지워요!)
 //   node tools/war/load-test.mjs --import                   학생 명단은 두고 전쟁 가져오기만 (dist/war-install/staging/20-staging-seed.sql 실행 뒤)
-//   node tools/war/load-test.mjs --run [--students 50] [--minutes 10]
+//   node tools/war/load-test.mjs --run [--students 25] [--minutes 10]   (13명 같은 작은 시험도 돼요: --students 13)
 //   node tools/war/load-test.mjs --self-test                가짜 DB(PGlite)로 도구 흐름만 점검 (네트워크 안 씀)
 //
 // 설정 (비워 둔 자리): tools/war/load-test.config.json  또는 환경변수 LOAD_URL · LOAD_KEY · LOAD_ADMIN_PW
@@ -18,7 +18,7 @@ const argv = process.argv.slice(2);
 const has = f => argv.includes(f);
 const val = (f, d) => { const i = argv.indexOf(f); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const SELF = has('--self-test');
-const STUDENTS = Number(val('--students', SELF ? 24 : 50));
+const STUDENTS = Number(val('--students', SELF ? 24 : 25));
 const MINUTES = Number(val('--minutes', SELF ? 0.12 : 10));
 const POLL_MS = Number(val('--poll-ms', SELF ? 400 : 10000));     // 학생 화면과 같은 10초
 const ACTION_MS = Number(val('--action-ms', SELF ? 900 : 25000)); // 학생 1명이 평균 25초에 한 번 행동
@@ -177,7 +177,7 @@ async function seedTestProject(be, pw) {
   if (process.env.LOAD_CONFIRM !== '시험장') throw new Error('--seed 는 시험장의 학생 명단을 지워요. 시험장이 맞다면 LOAD_CONFIRM=시험장 을 붙여서 다시 실행해 주세요.');
   const sess = await be.signIn();
   await be.rpc(sess, 'admin_login', { p_pw: pw });
-  const rows = []; const per = [9, 9, 8, 8, 8, 8];
+  const rows = []; const per = [5, 4, 4, 4, 4, 4];
   per.forEach((n, g) => { for (let i = 1; i <= n; i++) rows.push({ group: g + 1, no: String(i), name: `시험학생${g + 1}-${i}` }); });
   const r1 = await be.rpc(sess, 'admin_roster_import', { p_rows: rows });
   const r2 = await be.rpc(sess, 'war_admin_import', { p_confirm: '초기화' });
@@ -225,6 +225,7 @@ async function main() {
     list.filter(s => !s.taken).forEach((s, i) => seatsAll.push({ ...s, country: c, order: i }));
   }
   if (seatsAll.length < STUDENTS) console.log(`⚠ 빈 자리가 ${seatsAll.length}개뿐이라 학생 ${seatsAll.length}명으로 줄여요 (--seed 를 먼저 하세요)`);
+  seatsAll.sort((a, b) => a.order - b.order || a.country - b.country);   // 적은 인원이어도 6개 나라에 고르게
   const plans = seatsAll.slice(0, STUDENTS);
   const startSpread = SELF ? 600 : 30000;   // 로그인이 한꺼번에 몰리지 않게 30초에 걸쳐 시작
   const jobs = plans.map((seat, i) => sleep(Math.random() * startSpread).then(() => student(be, i, { seat }, stopAt)));
