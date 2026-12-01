@@ -1,6 +1,7 @@
-// 전자칠판 관전 모드 시험: headless Chrome으로 board.html?preview=1 (가짜 데이터)를 1920×1080으로 열어 확인한다
+// 전자칠판 관전 모드 시험: headless Chrome으로 board.html?preview=1&admin=1 을 1920×1080으로 열어 확인한다
 // 실행: node tests/war/board.test.mjs
-// board.html은 읽기 전용(버튼 없음)이고, 데이터는 war_poll(학생 눈 미리보기) + state.json(가짜 데이터)만 읽어요.
+// 확인: 화면 구성 · war_admin_board 사용 · 갱신을 여러 번 해도 확대/위치가 그대로 · 지도 판 요소가 다시 만들어지지 않음
+//       · 「전체 보기」만 초기화 · 실패 표시 · 읽기 전용(버튼은 전체 보기 하나) · 실명 없음
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
@@ -12,7 +13,7 @@ import puppeteer from 'puppeteer';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PORT = 5594;
 const BASE = `http://localhost:${PORT}`;
-const LONG = 120000;   // 미리보기 PGlite 초기 로딩(CDN + 5.7MB)은 오래 걸려요
+const LONG = 120000;   // 미리보기 PGlite 초기 로딩(CDN + 덤프)은 오래 걸려요
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, timeout, step = 500) {
   const end = Date.now() + timeout;
@@ -42,7 +43,7 @@ try {
   const up = await until(async () => (await fetch(`${BASE}/app/war/board.html`)).ok, 10000, 300);
   const browser = up ? await puppeteer.launch({ channel: 'chrome', headless: true }) : null;
   const page = await browser.newPage();
-  await page.setViewport({ width: 1920, height: 1080 });   // 전자칠판 크기
+  await page.setViewport({ width: 1920, height: 1080 });
   const keepVisible = () => { try { Object.defineProperty(document, 'hidden', { get: () => false, configurable: true }); Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true }); } catch { } };
   await page.evaluateOnNewDocument(keepVisible);
   const errors = [];
@@ -51,102 +52,118 @@ try {
   page.on('console', m => { if (m.type() !== 'error') notes.push(m.type() + ': ' + m.text().slice(0, 120)); });
   page.on('response', r => { if (r.status() === 404 && !r.url().includes('favicon')) errors.push('404: ' + r.url().replace(BASE, '')); });
 
-  await page.goto(`${BASE}/app/war/board.html?preview=1`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/app/war/board.html?preview=1&admin=1`, { waitUntil: 'domcontentloaded' });
 
-  // 도달성 확인: 필요한 정적 파일이 이 주소에서 200인지
-  const probe = await page.evaluate(async () => {
-    const st = await fetch('preview/state.json').then(r => r.status).catch(e => 'ERR:' + e.message);
-    const gz = await fetch('preview/db.tar.gz', { method: 'GET' }).then(r => r.status).catch(e => 'ERR:' + e.message);
-    return { st, gz };
-  });
-  console.log('  (참고) state.json ' + probe.st + ' · db.tar.gz ' + probe.gz);
-  // 진단 1: PGlite CDN import이 되는지 (60초 안에)
-  const probePg = await page.evaluate(async () => {
+  // 진단: war_admin_board가 이 미리보기 DB에서 호출되는지 (없어도 가짜 데이터로 화면은 떠요)
+  const probeBoard = await page.evaluate(async () => {
     try {
-      const t0 = Date.now();
-      await Promise.race([
-        import('https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.15/dist/index.js'),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('import 60초 초과')), 60000)),
+      const r = await Promise.race([
+        window.WarAPI.rpc('war_admin_board', {}).then(d => d && d.countries ? 'ok · 나라 ' + d.countries.length : 'ok(모양 다름)'),
+        new Promise(res => setTimeout(() => res('60초 초과'), 60000)),
       ]);
-      return 'import ok ' + (Date.now() - t0) + 'ms';
-    } catch (e) { return 'ERR ' + (e.message || e); }
-  });
-  console.log('  (참고) PGlite ' + probePg);
-  // 진단 2: war_me가 60초 안에 답하는지 (미리보기 DB 초기화 포함)
-  const probeRpc = await page.evaluate(async () => {
-    try {
-      const m = await import('./js/war-preview-db.js');
-      return await Promise.race([
-        m.rpc('war_me').then(() => 'war_me ok'),
-        new Promise(r => setTimeout(() => r('war_me 60초 초과 — 초기화가 멈춤'), 60000)),
-      ]);
+      return r;
     } catch (e) { return 'ERR ' + (e.code || e.message); }
   });
-  console.log('  (참고) ' + probeRpc);
+  console.log('  (참고) war_admin_board: ' + probeBoard);
 
-  // 1. 골격이 뜬다 (미리보기 DB 준비에 오래 걸려요)
+  // 1. 골격
   const shell = await until(() => page.evaluate(() => ({
     canvas: !!document.querySelector('.wb-map-canvas'),
     ov: !!document.querySelector('.wb-overlay'),
-    top: !!document.querySelector('.wb-top'),
-    cards: !!document.querySelector('.wb-cards'),
-    ticker: !!document.querySelector('.wb-ticker'),
+    top: !!document.querySelector('.wb-top'), cards: !!document.querySelector('.wb-cards'),
+    ticker: !!document.querySelector('.wb-ticker'), zoom: !!document.querySelector('.wb-zoom'),
+    net: !!document.querySelector('.wb-net'),
   })), LONG, 500);
-  ok('골격', !!shell && shell.canvas && shell.ov && shell.top && shell.cards && shell.ticker,
+  ok('골격', !!shell && shell.canvas && shell.ov && shell.top && shell.cards && shell.ticker && shell.zoom && shell.net,
     shell ? '' : '전자칠판 화면이 열리지 않았어요');
 
-  // 2. 위 칸: 턴 번호와 남은 시간
+  // 2. 위 칸
   const top = await until(() => page.evaluate(() => {
     const t = document.querySelector('.wb-turn')?.textContent || '';
-    const time = document.querySelector('.wb-time')?.textContent || '';
-    return { t, time, m: t.match(/턴\s+\d+/), badge: document.querySelectorAll('.wb-badge').length };
+    return { t, m: t.match(/턴\s+\d+/), badge: document.querySelectorAll('.wb-badge').length,
+      time: document.querySelector('.wb-time')?.textContent || '' };
   }), LONG, 500);
-  ok('턴_표시', !!top.m, (top.t || '') + ' · 시간칸: ' + (top.time || ''));
+  ok('턴_표시', !!top.m, (top.t || '') + ' · 시간칸 ' + (top.time || ''));
   ok('상태_배지', top.badge === 3, `배지 ${top.badge}개 (일시정지·전투 잠금·전쟁)`);
 
-  // 3. 나라별 카드 6장: 이름·도시 수·코인·동맹·미션·종합 점수
+  // 3. 카드 6장
   const cards = await until(() => page.evaluate(() => {
     const list = [...document.querySelectorAll('.wb-card')];
     return { n: list.length, text: list.map(c => c.textContent) };
   }), LONG, 500);
   ok('카드_6장', cards.n === 6, `카드 ${cards.n}장`);
-  ok('카드_항목', cards.n === 6 && cards.text.every(t => t.includes('도시') && t.includes('코인') && t.includes('동맹') && t.includes('미션') && t.includes('종합 점수')), '도시·코인·동맹·미션·종합 점수');
-  // 종합 점수 공식이 카드에 적혀 있어요
-  ok('점수_공식', cards.n === 6 && cards.text[0].includes('도시 + 코인÷10 + 동맹×3 + 미션'), '카드 아래 공식 문구');
+  ok('카드_항목', cards.n === 6 && cards.text.every(t => t.includes('도시') && t.includes('코인') && t.includes('동맹') && t.includes('미션') && t.includes('종합 점수')));
+  ok('점수_공식', cards.n === 6 && cards.text[0].includes('도시 + 코인÷10 + 동맹×3 + 미션'));
 
-  // 4. 지도가 실제로 그려졌나 (나라 색 픽셀이 충분히 있는지)
+  // 4. 지도 그려짐
   const painted = await until(() => page.evaluate(() => {
     const cv = document.querySelector('.wb-map-canvas');
-    if (!cv) return null;
     const ctx = cv.getContext('2d');
     const img = ctx.getImageData(0, 0, cv.width, cv.height).data;
     let colored = 0, total = 0;
     for (let i = 0; i < img.length; i += 4 * 97) {
       total++;
       const R = img[i], G = img[i + 1], B = img[i + 2];
-      const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
-      if (mx - mn > 34 && mx > 60) colored++;
+      if (Math.max(R, G, B) - Math.min(R, G, B) > 34 && Math.max(R, G, B) > 60) colored++;
     }
-    return { colored, total, ratio: colored / Math.max(1, total) };
+    return colored / Math.max(1, total);
   }), LONG, 500);
-  ok('지도_그려짐', !!painted && painted.ratio > 0.04, `색 칸 비율 ${(painted ? painted.ratio : 0).toFixed(2)}`);
+  ok('지도_그려짐', painted > 0.04, `색 칸 비율 ${(painted || 0).toFixed(2)}`);
 
-  // 5. 읽기 전용: 버튼이 하나도 없어야 해요
-  const readOnly = await page.evaluate(() => ({
-    buttons: document.querySelectorAll('button, input, select').length,
-    names: (document.body.textContent || '').includes('학생'),
-  }));
-  ok('읽기전용', readOnly.buttons === 0, `버튼·입력칸 ${readOnly.buttons}개`);
-  ok('실명없음', !readOnly.names, '화면 글자에 「학생」이 안 나와요 (나라 이름만)');
-
-  // 6. 사건 띠: 조용한 안내라도 항상 보여요
-  const ticker = await page.evaluate(() => {
-    const box = document.querySelector('.wb-ticker');
-    return { has: !!box, quiet: !!document.querySelector('.wb-ticker .quiet'), run: !!document.querySelector('.wb-ticker .run') };
+  // 5. 핵심: 확대한 뒤 갱신을 여러 번 해도 확대·위치가 그대로이고, 지도 판 요소가 다시 만들어지지 않아요
+  const marker = await page.evaluate(() => {
+    const cv = document.querySelector('.wb-map-canvas');
+    cv.__wbMark = 'KEEP';                       // 같은 요소인지 표시
+    const r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: r.left + r.width * 0.6, clientY: r.top + r.height * 0.5, bubbles: true, cancelable: true }));
+    return { mark: cv.__wbMark, r: { l: r.left, t: r.top, w: r.width, h: r.height } };
   });
-  ok('사건_띠', ticker.has && (ticker.quiet || ticker.run), ticker.quiet ? '아직 사건 없음 안내' : '사건 흐름');
+  await wait(300);
+  const zoomed = await page.evaluate(() => window.WarBoard.cam());
+  ok('휠_확대', !!zoomed && zoomed.z > 0, `확대 z=${zoomed ? zoomed.z.toFixed(3) : '-'}`);
+  const drag = await page.evaluate(async m => {
+    const cv = document.querySelector('.wb-map-canvas');
+    const x = m.r.l + m.r.w * 0.5, y = m.r.t + m.r.h * 0.5;
+    cv.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: x, clientY: y, bubbles: true }));
+    cv.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x - 120, clientY: y - 60, bubbles: true }));
+    cv.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: x - 120, clientY: y - 60, bubbles: true }));
+    await new Promise(r => setTimeout(r, 200));
+    return window.WarBoard.cam();
+  }, marker);
+  ok('끌기_이동', !!drag, `위치 x=${drag ? drag.x.toFixed(1) : '-'} y=${drag ? drag.y.toFixed(1) : '-'}`);
 
-  // 7. 1920×1080에서 가로 스크롤 없음 + 콘솔 오류 없음
+  const before = await page.evaluate(() => window.WarBoard.cam());
+  for (let i = 0; i < 3; i++) { await page.evaluate(() => window.WarBoard.refresh()); await wait(700); }
+  const after = await page.evaluate(() => ({
+    cam: window.WarBoard.cam(),
+    mark: document.querySelector('.wb-map-canvas').__wbMark,
+    boards: document.querySelectorAll('.wb-map-canvas').length,
+    attr: document.querySelector('.wb-map-canvas').getAttribute('data-wb-board'),
+    mapKids: document.querySelectorAll('.wb-map canvas').length,
+  }));
+  const same = before && after.cam && Math.abs(before.z - after.cam.z) < 1e-9 && Math.abs(before.x - after.cam.x) < 1e-6 && Math.abs(before.y - after.cam.y) < 1e-6;
+  ok('갱신_3회_확대위치_유지', same, `전 z=${before ? before.z.toFixed(3) : '-'} / 후 z=${after.cam ? after.cam.z.toFixed(3) : '-'}`);
+  ok('지도판_요소_그대로', after.mark === 'KEEP' && after.boards === 1 && after.attr === '1' && after.mapKids === 2,
+    `표시 ${after.mark} · 캔버스 ${after.boards}장 · 겹침 포함 ${after.mapKids}장`);
+
+  // 6. 「전체 보기」를 눌렀을 때만 원래대로
+  await page.evaluate(() => document.querySelector('.wb-zoom').click());
+  await wait(400);
+  const fitted = await page.evaluate(() => window.WarBoard.cam());
+  ok('전체보기_버튼', !!fitted && Math.abs(fitted.z - (after.cam ? after.cam.z : 0)) > 1e-6,
+    `전체 보기 z=${fitted ? fitted.z.toFixed(3) : '-'} (확대 전 z=${after.cam ? after.cam.z.toFixed(3) : '-'})`);
+
+  // 7. 읽기 전용(전체 보기 버튼 하나) · 실명 없음 · 연결 표시 숨김
+  const ui = await page.evaluate(() => ({
+    buttons: document.querySelectorAll('button, input, select').length,
+    realname: /별\d/.test(document.body.textContent || ''),
+    netHidden: document.querySelector('.wb-net')?.hidden === true,
+  }));
+  ok('읽기전용', ui.buttons === 1, `버튼 ${ui.buttons}개 (전체 보기만)`);
+  ok('실명없음', !ui.realname, '닉네임·실명이 화면에 없어요');
+  ok('연결표시_숨김', ui.netHidden, '정상일 때 「연결 확인 중」이 숨겨져 있어요');
+
+  // 8. 화면 맞춤 · 오류 없음
   const fit = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
   ok('가로스크롤_없음', fit.sw <= fit.iw + 1, `문서 가로 ${fit.sw}px (화면 ${fit.iw}px)`);
   ok('오류_없음', errors.length === 0, errors.slice(0, 3).join(' | '));

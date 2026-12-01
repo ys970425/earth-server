@@ -301,3 +301,28 @@ create index if not exists war_cities_country on war.cities (country);
 create index if not exists war_cities_tile on war.cities (tile_id);
 create index if not exists war_roles_country on war.roles (country);
 create index if not exists war_offers_to_pending on war.offers (to_c) where status = 'pending';
+
+-- 활동 기록 (2026-12-02): 학생의 시장 구매·나라 간 무역·예산 요청/승인·병력 이동·생산·공격과 교사 지원을 한 곳에 남겨요.
+-- 관제실 「지원·기록」 탭이 최신순·나라별로 읽어요. 실명은 저장하지 않아요(닉네임만). 가져오기를 다시 하면 비워요.
+create table if not exists war.activity_log (
+  id         bigserial primary key,
+  country    int,
+  turn       int not null default 0,
+  kind       text not null,     -- market | trade | budget | move | transfer | attack | produce | support
+  who        text,              -- 닉네임 또는 '교사'
+  text       text not null,
+  items      jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+create index if not exists war_activity_log_country on war.activity_log (country, id desc);
+revoke all on war.activity_log from public;
+do $$
+declare role_name text;
+begin
+  foreach role_name in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = role_name) then
+      execute format('revoke all on war.activity_log from %I', role_name);
+      execute format('revoke all on sequence war.activity_log_id_seq from %I', role_name);
+    end if;
+  end loop;
+end $$;

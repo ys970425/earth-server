@@ -273,3 +273,33 @@ body.war .map-layout > .side > * { flex-shrink: 0; }
 .war-pick-card.taken .pc-icon, .war-pick-card:disabled:not(.mine) .pc-icon { filter: grayscale(1); opacity: .6; }
 .war-role-add { border-style: dashed; }
 .war-two-roles { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: #fff0c2; color: #7a5a00; font-size: 12px; white-space: nowrap; }
+
+/* 렉 대비 (2026-12-02): 고르는 중 카드 · 먼저 골라진 안내 · 행동 잠금 */
+.war-pick-card { position: relative; }
+.war-pick-card.busy, .war-pick-card.busy:disabled { background: #fff8e6 !important; color: inherit; box-shadow: 0 0 0 4px var(--rc, #E8A500) inset; animation: war-pulse 1s ease-in-out infinite; }
+.war-pick-card.busy .pc-name, .war-pick-card.busy .pc-note { color: var(--rc, #222) !important; }
+.war-pick-card.busy .pc-icon { filter: none !important; opacity: 1 !important; }
+.war-pick-card.waiting, .war-pick-card.waiting:disabled { background: #fff !important; opacity: .55; }
+.war-pick-card.waiting .pc-icon { filter: none !important; }
+.war-pick-card .pc-lost { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  padding: 2px 8px; border-radius: 10px; background: #FFF1F0; border: 2px solid var(--coral); color: var(--coral-dark); font-size: 12px; font-weight: 700; }
+@keyframes war-pulse { 50% { opacity: .7; } }
+.war-busy { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 80; padding: 6px 14px; border-radius: 16px;
+  background: #222; color: #fff; font-size: 14px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+body.war-acting #war-view button, body.war-acting dialog.war-combat button.primary { pointer-events: none; opacity: .55; }
+.war-note { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: #EEF6FF; border: 2px solid #9CC3EE; color: #1A4F7A; }
+.war-note.bad { background: #FFF1F0; border-color: var(--coral); color: var(--coral-dark); }
+
+/* 관제실 탭 2개 (연결 관리 / 지원·기록) */
+.war-admin-tabs { display: flex; gap: 8px; max-width: 1100px; margin: 0 auto 10px; padding: 0 16px; }
+.war-admin-tab { padding: 10px 20px; border-radius: 12px 12px 0 0; border: 3px solid #ccc; border-bottom: none; background: #f2f2f2; font-weight: 700; font-size: 16px; }
+.war-admin-tab.on { background: #fff; border-color: var(--coral, #E8644A); color: var(--coral-dark, #A33); }
+#admin-turn.busy button { pointer-events: none; opacity: .55; }
+.war-sup-countries { flex-wrap: wrap; margin-bottom: 8px; }
+.war-sup-grid { display: grid; gap: 8px; }
+.war-sup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 2px solid #eee; border-radius: 10px; }
+.war-sup-row > b { min-width: 40px; }
+.war-sup-btn.plus { background: #E8F6E8; border-color: #6BAF6B; }
+.war-sup-btn.minus { background: #FFF1F0; border-color: #E59A90; }
+#log-table td:last-child { min-width: 260px; }
+#log-table tr.log-support td { background: #FFF8E1; }

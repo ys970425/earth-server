@@ -1,6 +1,10 @@
 {
   "scripts": {
     "test:war:act": "node tests/war/act.test.mjs",
+    "test:war:lag": "node tests/war/lag.test.mjs",
+    "test:war:check-cleanup": "node tests/war/check-cleanup.test.mjs",
+    "test:war:upgrade": "node tests/war/upgrade.test.mjs",
+    "test:war:lag-ui": "node tests/war/lag-ui.test.mjs",
     "test:war:place": "node tests/war/place.test.mjs",
     "test:war:e2": "node tests/war/e2.test.mjs",
     "test:war:e3": "node tests/war/e3.test.mjs",
@@ -50,7 +54,7 @@
     "test:war:exclude-ui": "node tests/war/exclude-ui.test.mjs",
     "test:war:autoturn": "node tests/war/autoturn.test.mjs",
     "war:qna-proxy": "node tools/war/qna-proxy.mjs",
-    "test:all": "node tests/war/db.test.mjs && node tests/war/rules.test.mjs && node tests/war/place.test.mjs && node tests/war/act.test.mjs && node tests/war/select.test.mjs && node tests/war/import.test.mjs && node tests/war/import-v2.test.mjs && node tests/war/real-preview.test.mjs && node tests/war/missions.test.mjs && node tests/war/e2.test.mjs && node tests/war/e3.test.mjs && node tests/war/e4.test.mjs && node tests/war/e5.test.mjs && node tests/war/e6.test.mjs && node tests/war/e7.test.mjs && node tests/war/e8.test.mjs && node tests/war/e9.test.mjs && node tests/war/qna.test.mjs && node tests/war/units.test.mjs && node tests/war/budget.test.mjs && node tests/war/night.test.mjs && node tests/war/trial.test.mjs && node tests/war/intel.test.mjs && node tests/war/reflect.test.mjs && node tests/war/ops.test.mjs && node tests/war/ops-sql.test.mjs && node tests/war/safeupdate.test.mjs && node tests/war/poll.test.mjs && node tests/war/roles2.test.mjs && node tests/war/chief-all.test.mjs && node tests/war/entry.test.mjs && node tests/war/admin2.test.mjs && node tests/war/board-api.test.mjs && node tools/war/load-test.mjs --self-test && node tests/war/staging.test.mjs && node tests/war/recovery.test.mjs && node tests/war/roles2-ui.test.mjs && node tests/war/exclude.test.mjs && node tests/war/exclude-ui.test.mjs && node tests/war/autoturn.test.mjs && node tests/war/screen-e10.test.mjs && node tests/trade/db.test.mjs && node tests/war/screen.test.mjs && node tests/war/preview-db.test.mjs"
+    "test:all": "node tests/war/db.test.mjs && node tests/war/rules.test.mjs && node tests/war/place.test.mjs && node tests/war/act.test.mjs && node tests/war/select.test.mjs && node tests/war/import.test.mjs && node tests/war/import-v2.test.mjs && node tests/war/real-preview.test.mjs && node tests/war/missions.test.mjs && node tests/war/e2.test.mjs && node tests/war/e3.test.mjs && node tests/war/e4.test.mjs && node tests/war/e5.test.mjs && node tests/war/e6.test.mjs && node tests/war/e7.test.mjs && node tests/war/e8.test.mjs && node tests/war/e9.test.mjs && node tests/war/qna.test.mjs && node tests/war/units.test.mjs && node tests/war/budget.test.mjs && node tests/war/night.test.mjs && node tests/war/trial.test.mjs && node tests/war/intel.test.mjs && node tests/war/reflect.test.mjs && node tests/war/ops.test.mjs && node tests/war/ops-sql.test.mjs && node tests/war/safeupdate.test.mjs && node tests/war/poll.test.mjs && node tests/war/roles2.test.mjs && node tests/war/chief-all.test.mjs && node tests/war/entry.test.mjs && node tests/war/admin2.test.mjs && node tests/war/board-api.test.mjs && node tools/war/load-test.mjs --self-test && node tests/war/staging.test.mjs && node tests/war/recovery.test.mjs && node tests/war/lag.test.mjs && node tests/war/upgrade.test.mjs && node tests/war/check-cleanup.test.mjs && node tests/war/lag-ui.test.mjs && node tests/war/roles2-ui.test.mjs && node tests/war/exclude.test.mjs && node tests/war/exclude-ui.test.mjs && node tests/war/autoturn.test.mjs && node tests/war/screen-e10.test.mjs && node tests/trade/db.test.mjs && node tests/war/screen.test.mjs && node tests/war/board.test.mjs && node tests/war/preview-db.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.15",

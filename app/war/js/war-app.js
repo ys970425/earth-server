@@ -157,21 +157,28 @@
   };
   async function refreshMe() { try { S.me = await WarAPI.rpc('war_me'); } catch (e) { console.error(e); } }
   // 내가 고른 카드를 다시 누르면 해제
+  // 렉 대비: 누른 카드는 답이 올 때까지 「고르는 중…」으로 잠그고(다른 카드도 못 눌러요), 알림 창은 절대 띄우지 않아요.
+  // 거의 동시에 눌러 서버가 거절하면 조용히 최신 상태로 다시 그리고 그 카드 위에 「다른 친구가 먼저 골랐어요」만 작게 보여 줘요.
+  const PICK_LOST = new Set(['ROLE_TAKEN', 'HAS_ROLE', 'MAX_ROLES', 'FOUR_GROUP', 'NOT_MY_ROLE']);
   async function release(role) {
-    S.pickMsg = null;
+    if (S.pickBusy) return;
+    S.pickMsg = null; S.pickLost = null; S.pickBusy = { role, release: true }; renderView();
     try { await WarAPI.rpc('war_release_role', { p_role: role }); }
-    catch (e) { console.error(e); S.pickMsg = friendly(e); }
-    await refreshMe(); S.picking = true;
+    catch (e) { console.error(e); if (!PICK_LOST.has(e.code)) S.pickMsg = friendly(e); }
+    await refreshMe(); S.picking = true; S.pickBusy = null;
     renderRoleBar(); renderNav(); renderView();
   }
   async function pick(role) {
-    S.pickMsg = null;
+    if (S.pickBusy) return;
+    S.pickMsg = null; S.pickLost = null; S.pickBusy = { role }; renderView();
     try { await WarAPI.rpc('war_choose_role', { p_role: role }); }
     catch (e) {
-      console.error(e); S.pickMsg = friendly(e);
-      await refreshMe(); renderRoleBar(); renderNav(); renderView(); return;
+      console.error(e);
+      if (e.code === 'ROLE_TAKEN') S.pickLost = role;
+      else if (!PICK_LOST.has(e.code)) S.pickMsg = friendly(e);
+      await refreshMe(); S.pickBusy = null; renderRoleBar(); renderNav(); renderView(); return;
     }
-    await refreshMe();
+    await refreshMe(); S.pickBusy = null;
     S.picking = myRoles().length < 2;   // 하나만 골랐으면 두 번째를 더 고를 수 있게 이 화면에 머물러요. 2개를 다 고르면 바로 시작
     if (!S.picking) return startPlaying();
     renderRoleBar(); renderNav(); renderView();
@@ -228,15 +235,20 @@
       const info = (me.roles || []).find(x => x.key === r.key) || {};
       const isMine = mine.includes(r.key), taken = !!info.nick && !isMine;
       const noEng = r.key === 'engineer' && four;
-      const off = taken || noEng || (full && !isMine);
-      const note = isMine ? '✓ 내가 골랐어요 · 다시 누르면 해제' : taken ? josa(info.nick) + ' 선택함' : noEng ? '4명 모둠은 의장이 함께 해요' : full ? '2개를 다 골랐어요' : '눌러서 고르기';
+      const busy = S.pickBusy && S.pickBusy.role === r.key;
+      const off = taken || noEng || (full && !isMine) || !!S.pickBusy;
+      const note = busy ? (S.pickBusy.release ? '해제하는 중…' : '고르는 중…')
+        : isMine ? '✓ 내가 골랐어요 · 다시 누르면 해제' : taken ? josa(info.nick) + ' 선택함' : noEng ? '4명 모둠은 의장이 함께 해요' : full ? '2개를 다 골랐어요' : '눌러서 고르기';
+      const lost = S.pickLost === r.key && !isMine;
       return h('button', {
-        class: 'war-pick-card' + (isMine ? ' mine' : '') + (taken ? ' taken' : ''),
+        class: 'war-pick-card' + (isMine ? ' mine' : '') + (taken ? ' taken' : '') + (busy ? ' busy' : '') + (S.pickBusy && !busy && !taken && !isMine ? ' waiting' : ''),
         style: { '--rc': ROLE_COLORS[r.key] || '#888' },
         disabled: off ? '' : null,
+        'aria-busy': busy ? 'true' : null,
         'data-role': r.key,
         onclick: off ? null : () => (isMine ? release(r.key) : pick(r.key)),
-      }, h('span', { class: 'pc-icon' }, ROLE_ICONS[r.key] || '?'),
+      }, lost ? h('span', { class: 'pc-lost', role: 'status' }, '다른 친구가 먼저 골랐어요') : null,
+         h('span', { class: 'pc-icon' }, ROLE_ICONS[r.key] || '?'),
          h('span', { class: 'pc-name' }, r.name),
          h('span', { class: 'pc-hint' }, ROLE_HINT[r.key] || ''),
          h('span', { class: 'pc-note' }, note));
@@ -248,7 +260,7 @@
         : '친구가 못 오는 날을 위해 2개까지 고를 수 있어요.'),
       h('div', { class: 'war-picker-grid' }, cards),
       S.pickMsg ? h('div', { class: 'war-msg' }, S.pickMsg) : null,
-      mine.length ? h('button', { class: 'primary big', id: 'war-start-btn', onclick: startPlaying }, '시작하기') : null));
+      mine.length ? h('button', { class: 'primary big', id: 'war-start-btn', disabled: S.pickBusy ? '' : null, onclick: () => { if (!S.pickBusy) startPlaying(); } }, '시작하기') : null));
   }
 
   // ================= 메뉴 바 / 뷰 전환 =================
@@ -332,18 +344,16 @@
     if (cap && S.map) S.map.centerOn(cap.tile, 0.6);
   }
   function onTile(id) {
+    if (S.economyBusy) return;   // 앞의 이동·공격 답을 기다리는 중에는 지도 누름을 무시해요 (렉 때 두 번 이동 방지)
     const sel = S.units.find(u => u.id === S.selUnit);
     if (sel && S.reach && S.reach.stops.includes(id)) {
       const path = []; for (let p = id; p !== sel.tile; p = S.reach.prev.get(p)) path.unshift(p);
-      WarAPI.rpc('war_move', { p_unit: sel.id, p_path: path })
-        .then(r => {
-          S.msg = null; clearUnit();
-          const u = S.units.find(x => x.id === sel.id);
-          if (u) { u.tile = r.tile; u.moves_left = r.moves_left; S.map.setData({ units: S.units }); }
-          markMoveMission(sel, path, r);
-          renderTabs();
-        })
-        .catch(e => { console.error(e); S.msg = friendly(e); renderTabs(); });
+      clearUnit();
+      act('war_move', { p_unit: sel.id, p_path: path }, { ok: r => {
+        const u = S.units.find(x => x.id === sel.id);
+        if (u) { u.tile = r.tile; u.moves_left = r.moves_left; S.map?.setData({ units: S.units }); }
+        markMoveMission(sel, path, r);
+      } });
       return;
     }
     if (sel && S.attacks && S.attacks.has(id)) { showAttackPreview(sel, id); return; }
@@ -452,16 +462,31 @@
     if (value != null) el.value = value;
     return el;
   }
-  async function economyAction(fn, args, mission) {
-    if (S.economyBusy) return;
-    S.economyBusy = true;
-    try {
-      await WarAPI.rpc(fn, args); S.msg = null;
-      if (mission) mark(mission);
-      applyPoll(await WarAPI.pollNow());
-    } catch (e) { S.msg = friendly(e); }
-    finally { S.economyBusy = false; renderTabs(); }
+  // ===== 행동 잠금 (렉 대비) =====
+  // 모든 행동 버튼은 답이 올 때까지 잠가요(중복 클릭 무시). 성공하면 바뀐 부분만 바로 다시 받고,
+  // 실패하면 알림 창 없이 화면에 짧은 안내를 보이고, 내 화면이 옛 상태였을 수 있으니 조용히 최신으로 고쳐요.
+  function setActing(on) {
+    S.economyBusy = !!on;
+    document.body.classList.toggle('war-acting', !!on);
+    let pill = document.getElementById('war-busy');
+    if (on && !pill) document.body.append(pill = h('div', { id: 'war-busy', class: 'war-busy', role: 'status' }, '처리하는 중…'));
+    if (!on && pill) pill.remove();
   }
+  async function act(fn, args, opts = {}) {
+    if (S.economyBusy) return null;
+    setActing(true);
+    let r = null;
+    try {
+      r = await WarAPI.rpc(fn, args); S.msg = null;
+      if (opts.ok) opts.ok(r);
+      if (opts.mission) mark(opts.mission);
+    } catch (e) { console.error(e); S.msg = friendly(e); r = null; }
+    try { applyPoll(await WarAPI.pollNow()); } catch (e) { console.error(e); }
+    setActing(false);
+    renderTabs();
+    return r;
+  }
+  function economyAction(fn, args, mission) { return act(fn, args, { mission }); }
   function appendMsg(wrap) { if (S.msg) wrap.append(h('div', { class: 'war-msg' }, S.msg)); }
 
   // ================= 역할별 콘텐츠 =================
@@ -630,11 +655,7 @@
         name(o.from_c) + (o.kind === 'ally' ? ' 동맹 제안' : ' 평화 제안'),
         h('button', { class: 'small', onclick: () => diplomacyAction('war_accept_offer', { p_offer: o.id }) }, '수락')));
   }
-  async function diplomacyAction(fn, args) {
-    try { await WarAPI.rpc(fn, args); S.msg = null; applyPoll(await WarAPI.pollNow()); }
-    catch (e) { S.msg = friendly(e); }
-    renderTabs();
-  }
+  function diplomacyAction(fn, args) { return act(fn, args); }
   function renderTrade(body) {
     const mine = S.me.country.id;
     const name  = id => S.me.countries.find(c => c.id === id)?.name || id + '번 나라';
@@ -828,13 +849,9 @@
     body.innerHTML = '';
     window.WAR_REFLECT.render(body, {});
   }
-  async function doTransfer(u, to) {
-    try { await WarAPI.rpc('war_transfer', { p_unit: u.id, p_to: to }); S.msg = null;
-      if (actingRole() === 'army') mark('army_transfer');
-      else if (actingRole() === 'air') mark('air_transfer');
-    }
-    catch (e) { console.error(e); S.msg = friendly(e); }
-    renderTabs();
+  function doTransfer(u, to) {
+    const mission = actingRole() === 'army' ? 'army_transfer' : actingRole() === 'air' ? 'air_transfer' : null;
+    return act('war_transfer', { p_unit: u.id, p_to: to }, { mission, ok: () => clearUnit() });
   }
 
   // ================= 미션 뷰 =================
@@ -1050,19 +1067,17 @@
       h('small', { class: 'muted' }, '공격!을 누르면 서버에 실제 공격을 요청해요'),
       h('div', { class: 'war-combat-actions' },
         h('button', { class: 'small', onclick: () => dialog.close() }, '취소'),
-        h('button', { class: 'primary', onclick: async () => {
+        h('button', { class: 'primary', onclick: () => {
           dialog.close();
-          try {
-            const r = await WarAPI.rpc('war_attack', { p_unit: attacker.id, p_tile: targetTileId });
-            S.msg = null; clearUnit();
-            applyPoll(await WarAPI.pollNow());
-            const role = actingRole();
-            if (role === 'army') mark('army_attack_preview');
-            else if (role === 'navy') mark('navy_attack_preview');
-            else if (role === 'air') mark('air_attack_preview');
-            if (r && r.captured) flash('도시를 점령했어요!');
-            else if (r && r.besieged) flash('수도를 포위했어요!');
-          } catch (e) { console.error(e); S.msg = friendly(e); renderTabs(); }
+          if (S.economyBusy) return;
+          const role = actingRole();
+          clearUnit();
+          act('war_attack', { p_unit: attacker.id, p_tile: targetTileId }, {
+            mission: { army: 'army_attack_preview', navy: 'navy_attack_preview', air: 'air_attack_preview' }[role] || null,
+            ok: r => {
+              if (r && r.captured) flash('도시를 점령했어요!');
+              else if (r && r.besieged) flash('수도를 포위했어요!');
+            } });
         } }, '공격!')));
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
@@ -1115,5 +1130,7 @@
     }
   }
 
+  // 미리보기(가짜 DB) 화면 시험에서만 지도를 들여다볼 수 있게 (진짜 서버 모드에서는 만들지 않아요)
+  if (WarAPI.mode) window.WarTest = { map: () => S.map, state: () => S };
   start();
 })();

@@ -45,8 +45,11 @@
 
   // ---------- 미리보기 SQL DB (브라우저 메모리에서만) ----------
   let previewDb = null;
+  // 렉 흉내 (미리보기 전용 시험): ?preview=1&slow=3000 이면 모든 요청이 3초 늦게 와요
+  const SLOW = mode ? Math.min(10000, Math.max(0, Number(q.get('slow')) || 0)) : 0;
   async function rpc(name, args) {
     if (mode) {
+      if (SLOW) await new Promise(r => setTimeout(r, SLOW));
       previewDb ||= import('./war-preview-db.js');
       const r = await (await previewDb).rpc(name, args);
       if (name === 'war_me' && r.country) myCountry = r.country.id;
@@ -66,17 +69,23 @@
   // - war_poll 은 번호(버전)를 비교해서 바뀐 것만 보내요: 지도 칸은 처음 한 번 전체, 그 뒤에는 바뀐 칸만.
   const BASE = mode || /[?&]admin=1|admin.html/.test(location.href) ? 4000 : 10000, RETRY = [5000, 10000, 20000];
   let known = {}, timer = 0, onPoll = null, fails = 0, busy = false, lastAt = 0, listening = false;
+  // 렉 대비: 받기 요청마다 번호를 붙이고, 더 나중에 보낸 요청의 답이 이미 화면에 반영됐으면 늦게 도착한 옛 답은 버려요
+  // (느린 서버에서 「옛 위치」가 「새 위치」를 덮어써 병사가 되돌아가 보이던 문제)
+  let sent = 0, applied = 0;
+  const fresh = n => { if (n < applied) return false; applied = n; return true; };
   const nextWait = () => fails ? RETRY[Math.min(fails, RETRY.length) - 1] : BASE + (mode ? 0 : Math.round((Math.random() * 2 - 1) * 1000));
   function schedule() { clearTimeout(timer); timer = 0; if (!onPoll || document.hidden) return; timer = setTimeout(tick, nextWait()); }
   async function tick() {
     clearTimeout(timer); timer = 0;
     if (!onPoll || document.hidden || busy) return;
     busy = true; lastAt = Date.now();
+    const n = ++sent;
     try {
       const data = await rpc('war_poll', { p_known: known });
       fails = 0;
+      if (!fresh(n)) return;
       if (data.versions) known = { ...data.versions, country: data.versions['country:' + myCountry] };
-      onPoll(data);
+      if (onPoll) onPoll(data);
     } catch (e) { fails++; console.error('war_poll 실패 (' + nextWait() / 1000 + '초 뒤에 다시 해요):', e); }
     finally { busy = false; schedule(); }
   }
@@ -94,8 +103,10 @@
   }
   // 내가 뭔가 한 직후 바로 한 번 받기: 예전엔 「전부 새로 받기」(p_known={})라 지도 전체가 다시 왔는데, 이제는 마지막으로 안 번호를 같이 보내서 바뀐 것만 받아요.
   async function pollNow() {
+    const n = ++sent;
     const data = await rpc('war_poll', { p_known: known });
     fails = 0;
+    if (!fresh(n)) return {};   // 더 새 답이 이미 반영됐어요
     if (data.versions) known = { ...data.versions, country: data.versions['country:' + myCountry] };
     return data;
   }

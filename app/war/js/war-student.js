@@ -106,7 +106,8 @@
       refreshMap();
       renderSide();
     } catch (e) {
-      alert('처음 상태를 불러오지 못했어요. 다시 해 주세요.');
+      // 알림 창 대신 오른쪽 창 맨 위에 짧은 안내 (렉 때 알림 창이 쌓이면 화면이 더 꼬여요)
+      document.getElementById('side')?.prepend(h('div', { class: 'war-msg', role: 'status' }, '처음 상태를 불러오지 못했어요. 다시 해 주세요.'));
       console.error(e);
     } finally { button.disabled = false; S.loading = false; }
   }

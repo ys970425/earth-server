@@ -168,6 +168,7 @@ begin
   perform war.place_unit(u.id, prev);
   update war.units set moves_left = left_ - array_length(p_path, 1) where id = u.id;
   perform war.bump('units');
+  perform war.log_act(u.country, 'move', war.uname(u.kind) || ' 이동: 칸 ' || u.tile_id || ' → ' || prev);
   -- E10: 정찰병이 이동해 도착하면 그 나라의 첩보를 갱신 (정찰병이 아니면 건너뜀). 첩보 쪽 오류가 나도 이동은 성공해야 하므로 격리해서 부른다
   if u.kind = 'scout' then perform war.intel_refresh_safe(u.country); end if;
   return jsonb_build_object('ok', true, 'unit', u.id, 'kind', u.kind, 'tile', prev,
@@ -199,6 +200,7 @@ begin
   end if;
   update war.units set commander = p_to where id = u.id;
   perform war.bump('units');
+  perform war.log_act(u.country, 'transfer', war.uname(u.kind) || ' 지휘권: ' || war.rname(u.commander) || ' → ' || war.rname(p_to));
   return jsonb_build_object('ok', true, 'unit', u.id, 'kind', u.kind, 'commander', p_to);
 end $$;
 revoke all on function public.war_transfer(int, text) from public;
@@ -322,7 +324,7 @@ begin
     war.units, war.factories, war.advanced,
     war.roles, war.wallets, war.city_facilities, war.diplomacy, war.offers,
     war.markets, war.market_stock, war.grants, war.versions, war.mission_done,
-    war.intel, war.reflections;
+    war.intel, war.reflections, war.activity_log;
   insert into war.game(id, turn, imported_at, import_turn)
     select id, turn, now(), turn from public.game;
   insert into war.countries
@@ -1101,6 +1103,8 @@ begin
     perform war.bump('cities');
   end if;
   perform war.bump('units'); perform war.bump('country',mine); perform war.bump('country',other);
+  perform war.log_act(mine, 'attack', war.uname(u.kind) || ' 공격: ' || coalesce(c.name || ' 도시', war.uname(v.kind)) || ' (칸 ' || p_tile || ') 피해 ' || damage
+    || case when cap then ' · 점령!' when siege then ' · 수도 포위' when c.id is null and dh=0 then ' · 처치' else '' end);
   return calc||jsonb_build_object('attacker_hp',ah,'defender_hp',dh,'killed',c.id is null and dh=0,
     'attacker_killed',ah=0,'besieged',siege,'captured',cap,'need_melee',need);
 end $$;
@@ -1395,7 +1399,9 @@ begin
   else update war.inventory set qty=qty-p_qty where country=my_country and item=p_item; end if;
   insert into war.wallets(country,role,item,qty) values(my_country,p_to_role,p_item,p_qty)
     on conflict(country,role,item) do update set qty=war.wallets.qty+p_qty;
-  perform war.bump('country',my_country); return jsonb_build_object('ok',true);
+  perform war.bump('country',my_country);
+  perform war.log_act(my_country, 'budget', '예산 나눠 주기 → ' || war.rname(p_to_role) || ': ' || war.iname(p_item) || ' ' || p_qty, jsonb_build_object(p_item, p_qty));
+  return jsonb_build_object('ok',true);
 end $$;
 create or replace function public.war_budget_take(p_from_role text, p_item text, p_qty int) returns jsonb
 language plpgsql security definer set search_path = war, priv, public as $$
@@ -1417,7 +1423,9 @@ begin
   if p_item='coin' then update war.countries set coin=coin+p_qty where id=my_country;
   else insert into war.inventory(country,item,qty) values(my_country,p_item,p_qty)
     on conflict(country,item) do update set qty=war.inventory.qty+p_qty; end if;
-  perform war.bump('country',my_country); return jsonb_build_object('ok',true);
+  perform war.bump('country',my_country);
+  perform war.log_act(my_country, 'budget', '예산 돌려받기 ← ' || war.rname(p_from_role) || ': ' || war.iname(p_item) || ' ' || p_qty, jsonb_build_object(p_item, p_qty));
+  return jsonb_build_object('ok',true);
 end $$;
 create or replace function public.war_city_build(p_city text, p_kind text) returns jsonb
 language plpgsql security definer set search_path = war, priv, public as $$
@@ -1667,6 +1675,7 @@ begin
   perform war.place_unit(new_unit_id,tile_id_out);
   update war.cities set produced_turn=current_turn where id=p_city;
   perform war.bump('units'); perform war.bump('cities'); perform war.bump('country',my_country);
+  perform war.log_act(my_country, 'produce', war.uname(p_kind) || ' 생산: ' || city_rec.name, cost);
   return jsonb_build_object('ok',true,'unit_id',new_unit_id,'tile',tile_id_out);
 end $$;
 revoke all on function public.war_produce(text,text) from public;
@@ -1724,6 +1733,9 @@ begin
     on conflict(country,item) do update set qty=war.inventory.qty+1;
   perform war.bump('country',my_country);
   perform war.bump('markets',0);
+  perform war.log_act(my_country, 'market', '시장 구매: ' || war.iname(p_item) || ' 1개 (코인 ' || cost
+    || case when has_specialty then ', ' || war.iname(my_specialty) || ' 1개' else '' end || ')',
+    jsonb_build_object(p_item, 1, 'coin', -cost));
   return jsonb_build_object('ok',true,'item',p_item,'spent_specialty',has_specialty,'tariff',tariff);
 end $$;
 revoke all on function public.war_market_buy(int,text) from public;
@@ -1779,6 +1791,7 @@ begin
     values ('trade', me, p_other, jsonb_build_object('give', p_give, 'want', p_want), turn_)
     returning id into oid;
   perform war.bump('diplomacy');
+  perform war.log_act(me, 'trade', '무역 제안 → ' || priv.cname(p_other) || ': ' || war.items_text(p_give) || ' 주고 ' || war.items_text(p_want) || ' 받기', jsonb_build_object('give', p_give, 'want', p_want));
   return jsonb_build_object('ok', true, 'offer_id', oid);
 end $$;
 revoke all on function public.war_trade_propose(int, jsonb, jsonb) from public;
@@ -1826,6 +1839,8 @@ begin
   update war.offers set status = 'accepted' where id = p_offer;
   perform war.bump('diplomacy');
   perform war.bump('country', me); perform war.bump('country', o.from_c);
+  perform war.log_act(me, 'trade', '무역 수락: ' || priv.cname(o.from_c) || '에서 ' || war.items_text(o.data->'give') || ' 받고 ' || war.items_text(o.data->'want') || ' 줌', o.data);
+  perform war.log_act(o.from_c, 'trade', '무역 성사: ' || priv.cname(me) || '에 ' || war.items_text(o.data->'give') || ' 주고 ' || war.items_text(o.data->'want') || ' 받음', o.data, '상대 나라 수락');
   return jsonb_build_object('ok', true);
 end $$;
 revoke all on function public.war_trade_accept(bigint) from public;
@@ -1929,6 +1944,7 @@ begin
   insert into war.budget_requests(country, role, turn, items, note)
     values (me, role_, turn_, p_items, p_note) returning id into req_id;
   perform war.bump('country', me);
+  perform war.log_act(me, 'budget', '예산 요청(' || war.rname(role_) || '): ' || war.items_text(p_items) || coalesce(' · ' || p_note, ''), p_items);
   return jsonb_build_object('ok', true, 'id', req_id);
 end $$;
 revoke all on function public.war_budget_request(jsonb, text) from public;
@@ -2409,7 +2425,9 @@ begin
       'paused', paused, 'combat_on', combat_on, 'started', war.game_started()) from war.game where id = 1),
     -- 나라 요약: 코인·땅·도시·병력(병과별)·역할 채움 (한 번에 작아서 늘 보내요)
     'countries', (select coalesce(jsonb_agg(jsonb_build_object(
-        'id', c.id, 'name', coalesce(c.name, priv.cname(c.id)), 'type', c.type, 'coin', c.coin,
+        'id', c.id, 'name', coalesce(c.name, priv.cname(c.id)), 'type', c.type, 'coin', c.coin, 'flag_url', c.flag_url,
+        -- 완료 미션 수 (나라 학생들 합계, 2026-12-02 전자칠판 요청)
+        'missions', (select count(*) from war.mission_done m join priv.students s on s.id = m.student where s.country_id = c.id),
         'tiles', (select count(*) from war.tiles t where t.owner = c.id),
         'cities', (select count(*) from war.cities x where x.country = c.id),
         'capital_hp', (select x.hp from war.cities x where x.country = c.id and x.kind = 'capital' limit 1),
@@ -2421,7 +2439,14 @@ begin
         'group_size', war.group_size(c.id),
         'roles', (select coalesce(jsonb_agg(jsonb_build_object('role', r.role, 'nick', coalesce(s.nickname, '학생'), 'absent', r.absent) order by r.slot, r.role), '[]'::jsonb)
             from war.roles r join priv.students s on s.id = r.student where r.country = c.id)
-      ) order by c.id), '[]'::jsonb) from war.countries c));
+      ) order by c.id), '[]'::jsonb) from war.countries c),
+    -- 최근 큰 사건 (무역 성사·도시 점령·수도 포위): 나라 이름만, 학생 이름·닉네임 없음. 최신 12개
+    'events', (select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'kind', e.kind, 'turn', e.turn,
+        'text', coalesce((select coalesce(x.name, priv.cname(x.id)) from war.countries x where x.id = e.country), e.country || '번 나라') || ' · ' || e.text)
+        order by e.id desc), '[]'::jsonb)
+      from (select * from war.activity_log a
+        where (a.kind = 'trade' and a.text like '무역 수락%') or (a.kind = 'attack' and (a.text like '%점령!%' or a.text like '%수도 포위%'))
+        order by a.id desc limit 12) e));
   k := (known->>'diplomacy')::bigint;
   if k is null or k is distinct from v_dip then
     out := out || jsonb_build_object('diplomacy', (select coalesce(jsonb_agg(jsonb_build_object(
@@ -2455,6 +2480,166 @@ revoke all on function public.war_admin_board(jsonb) from public;
 do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
   if exists(select 1 from pg_roles where rolname=r) then
     execute format('grant execute on function public.war_admin_board(jsonb) to %I', r);
+  end if; end loop; end $$;
+
+-- ---------------------------------------------------------------------
+-- 2026-12-02: 활동 기록 · 교사 지원 (관제실 「지원·기록」 탭)
+-- ---------------------------------------------------------------------
+-- 이름표 도우미 (기록 글에 영어 키 대신 한글 이름)
+create or replace function war.iname(k text) returns text language sql stable as $$
+  select case when k = 'coin' then '코인' else coalesce(priv.cfg()->'ITEMS'->k->>'name', war.cfg()->'ITEMS'->k->>'name', k) end
+$$;
+create or replace function war.uname(k text) returns text language sql stable as $$
+  select coalesce(war.cfg()->'UNITS'->k->>'name', priv.cfg()->'UNITS'->k->>'name', k)
+$$;
+create or replace function war.rname(k text) returns text language sql stable as $$
+  select coalesce((select r->>'name' from jsonb_array_elements(war.cfg()->'ROLES') r where r->>'key' = k), k)
+$$;
+create or replace function war.items_text(p jsonb) returns text language sql stable as $$
+  select coalesce((select string_agg(war.iname(key) || ' ' || value, ', ' order by key)
+    from jsonb_each_text(case when jsonb_typeof(p) = 'object' then p else '{}'::jsonb end)), '없음')
+$$;
+revoke all on function war.iname(text), war.uname(text), war.rname(text), war.items_text(jsonb) from public;
+
+-- 기록 한 줄 남기기. 기록이 실패해도 학생 행동은 성공해야 하므로 오류는 삼켜요.
+create or replace function war.log_act(p_country int, p_kind text, p_text text,
+  p_items jsonb default '{}'::jsonb, p_who text default null) returns void
+language plpgsql as $$
+begin
+  begin
+    insert into war.activity_log(country, turn, kind, who, text, items)
+    values (p_country, coalesce((select turn from war.game where id = 1), 0), p_kind,
+      coalesce(p_who, (select coalesce(nickname, '학생') from priv.students where uid = auth.uid()), '교사'),
+      coalesce(p_text, ''), coalesce(p_items, '{}'::jsonb));
+  exception when others then
+    raise warning 'activity_log 실패: %', sqlerrm;
+  end;
+end $$;
+revoke all on function war.log_act(int, text, text, jsonb, text) from public;
+
+-- 예산 승인·거절·분배·회수·반납은 이미 war.budget_log 에 남아요 → 같은 줄을 활동 기록에도
+create or replace function war.budget_log_to_activity() returns trigger
+language plpgsql as $$
+begin
+  perform war.log_act(new.country, 'budget',
+    case new.kind when 'distribute' then '예산 나눠 주기' when 'approve' then '예산 요청 승인' when 'adjust' then '예산 요청 조정 승인'
+      when 'reject' then '예산 요청 거절' when 'recall' then '예산 회수' when 'return' then '예산 반납' else '예산 ' || new.kind end
+    || ' (' || coalesce(war.rname(new.from_role), '-') || ' → ' || coalesce(war.rname(new.to_role), '-') || '): ' || war.items_text(new.items),
+    new.items);
+  return new;
+end $$;
+revoke all on function war.budget_log_to_activity() from public;
+create or replace trigger war_budget_log_activity after insert on war.budget_log
+  for each row execute function war.budget_log_to_activity();
+
+-- 교사 지원: 나라 금고에 코인·자원을 주거나 빼고, 병력을 주거나 빼요 (p_qty 양수 = 주기, 음수 = 빼기)
+create or replace function public.war_admin_support(p_country int, p_item text, p_qty int) returns jsonb
+language plpgsql security definer set search_path = war, priv, public as $$
+declare
+  cfg jsonb := priv.cfg(); wcfg jsonb := war.cfg(); def jsonb;
+  is_unit boolean; have int; n int; done int := 0; i int;
+  br text; civil boolean; sea boolean; cap int; dest int; new_id int; uid_ int;
+begin
+  perform priv.need_admin();
+  if not exists (select 1 from war.countries where id = p_country) then perform priv.err('BAD_COUNTRY', '없는 나라예요'); end if;
+  if p_qty is null or p_qty = 0 then perform priv.err('BAD_QTY', '수량을 골라 주세요'); end if;
+  is_unit := coalesce(wcfg->'UNITS' ? p_item, false);
+  if not is_unit and p_item is distinct from 'coin' and not coalesce(cfg->'ITEMS' ? p_item, false) then
+    perform priv.err('BAD_ITEM', '알 수 없는 항목이에요'); end if;
+  if abs(p_qty) > (case when is_unit then 10 else 10000 end) then perform priv.err('BAD_QTY', '한 번에 너무 많아요'); end if;
+  perform 1 from war.game where id = 1 for share;
+  perform 1 from war.countries where id = p_country for update;
+  n := abs(p_qty);
+  if not is_unit then
+    if p_qty > 0 then
+      perform war.treasury_put(p_country, p_item, n); done := n;
+    else
+      have := case when p_item = 'coin' then (select coin from war.countries where id = p_country)
+        else coalesce((select qty from war.inventory where country = p_country and item = p_item), 0) end;
+      done := least(n, greatest(have, 0));
+      if done = 0 then perform priv.err('NOT_ENOUGH', '금고에 ' || war.iname(p_item) || '이(가) 없어요'); end if;
+      perform war.treasury_take(p_country, p_item, done);
+    end if;
+    perform war.bump('country', p_country);
+    perform war.log_act(p_country, 'support', '교사 지원: ' || war.iname(p_item) || ' ' || case when p_qty > 0 then '+' else '−' end || done,
+      jsonb_build_object(p_item, sign(p_qty)::int * done), '교사');
+    return jsonb_build_object('ok', true, 'item', p_item, 'qty', sign(p_qty)::int * done,
+      'have', case when p_item = 'coin' then (select coin from war.countries where id = p_country)
+        else coalesce((select qty from war.inventory where country = p_country and item = p_item), 0) end);
+  end if;
+  -- 병력
+  def := wcfg->'UNITS'->p_item;
+  br := coalesce(def->>'branch', wcfg->'BRANCH'->>p_item, 'civil');
+  civil := p_item in ('worker', 'scout');
+  sea := coalesce((def->>'sea')::boolean, false);
+  if p_qty < 0 then
+    for uid_ in select id from war.units where country = p_country and kind = p_item order by id desc limit n loop
+      delete from war.units where id = uid_; done := done + 1;
+    end loop;
+    if done = 0 then perform priv.err('NOT_ENOUGH', '그 나라에 ' || war.uname(p_item) || '이(가) 없어요'); end if;
+  else
+    select tile_id into cap from war.cities where country = p_country order by (kind = 'capital') desc, id limit 1;
+    if cap is null then perform priv.err('NO_CITY', '도시가 없는 나라라 병력을 놓을 곳이 없어요'); end if;
+    perform pg_advisory_xact_lock(707, 7);
+    for i in 1 .. n loop
+      select t.id into dest from war.tiles t
+      where (case when sea then t.terrain in ('ocean', 'coast') else t.terrain not in ('ocean', 'coast', 'mountain') end)
+        and not exists (select 1 from war.markets m where m.tile_id = t.id)
+        and not exists (select 1 from war.cities c where c.tile_id = t.id and c.country is distinct from p_country)
+        and not exists (select 1 from war.units x where x.tile_id = t.id and (x.kind in ('worker', 'scout')) = civil)
+        and not exists (select 1 from war.units x where x.tile_id = t.id and x.country <> p_country)
+      order by priv.tdist(cap, t.id), t.id limit 1;
+      exit when dest is null;
+      select coalesce(max(id), 0) + 1 into new_id from war.units;
+      insert into war.units(id, country, kind, tile_id, hp, moves_left, commander)
+        values (new_id, p_country, p_item, dest, 100, war.moves_left_full(p_item, cfg, wcfg),
+          case when br in ('army', 'navy', 'air') then br else 'engineer' end);
+      done := done + 1;
+    end loop;
+    if done = 0 then perform priv.err('NO_SPACE', '수도 근처에 병력을 놓을 빈 칸이 없어요'); end if;
+  end if;
+  perform war.bump('units'); perform war.bump('country', p_country);
+  perform war.log_act(p_country, 'support', '교사 지원: ' || war.uname(p_item) || ' ' || case when p_qty > 0 then '+' else '−' end || done || '부대',
+    jsonb_build_object(p_item, sign(p_qty)::int * done), '교사');
+  return jsonb_build_object('ok', true, 'item', p_item, 'qty', sign(p_qty)::int * done,
+    'have', (select count(*) from war.units where country = p_country and kind = p_item));
+end $$;
+revoke all on function public.war_admin_support(int, text, int) from public;
+
+-- 나라별 금고·재고 표: 국고 코인·창고, 역할 지갑, 병력 종류별 수
+create or replace function public.war_admin_ledger() returns jsonb
+language plpgsql stable security definer set search_path = war, priv, public as $$
+begin
+  perform priv.need_admin();
+  return jsonb_build_object('countries', (select coalesce(jsonb_agg(jsonb_build_object(
+    'id', c.id, 'name', coalesce(c.name, priv.cname(c.id)), 'type', c.type, 'coin', c.coin,
+    'inventory', (select coalesce(jsonb_object_agg(i.item, i.qty order by i.item), '{}'::jsonb) from war.inventory i where i.country = c.id and i.qty <> 0),
+    'wallets', (select coalesce(jsonb_object_agg(w.role, w.items), '{}'::jsonb) from (
+        select role, jsonb_object_agg(item, qty order by item) items from war.wallets where country = c.id and qty <> 0 group by role) w),
+    'units', (select coalesce(jsonb_object_agg(u.kind, u.n), '{}'::jsonb) from (
+        select kind, count(*) n from war.units where country = c.id group by kind) u)
+  ) order by c.id), '[]'::jsonb) from war.countries c));
+end $$;
+revoke all on function public.war_admin_ledger() from public;
+
+-- 활동 기록 목록 (최신순, 나라별·종류별 거르기)
+create or replace function public.war_admin_log(p_country int default null, p_kind text default null, p_limit int default 300) returns jsonb
+language plpgsql stable security definer set search_path = war, priv, public as $$
+begin
+  perform priv.need_admin();
+  return jsonb_build_object('log', (select coalesce(jsonb_agg(jsonb_build_object(
+      'id', l.id, 'country', l.country, 'turn', l.turn, 'kind', l.kind, 'who', l.who, 'text', l.text,
+      'at', to_char(l.created_at at time zone 'Asia/Seoul', 'HH24:MI:SS')) order by l.id desc), '[]'::jsonb)
+    from (select * from war.activity_log a
+      where (p_country is null or a.country = p_country) and (p_kind is null or a.kind = p_kind)
+      order by a.id desc limit least(greatest(coalesce(p_limit, 300), 1), 1000)) l));
+end $$;
+revoke all on function public.war_admin_log(int, text, int) from public;
+do $$ declare r text; begin foreach r in array array['anon','authenticated'] loop
+  if exists(select 1 from pg_roles where rolname=r) then
+    execute format('grant execute on function public.war_admin_support(int, text, int) to %I', r);
+    execute format('grant execute on function public.war_admin_ledger() to %I', r);
+    execute format('grant execute on function public.war_admin_log(int, text, int) to %I', r);
   end if; end loop; end $$;
 
 -- war 표는 학생(anon·authenticated)이 직접 읽거나 쓰지 못해요. 모든 게임 함수가 security definer 라서 함수만 통해 접근해요.

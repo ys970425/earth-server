@@ -7,6 +7,8 @@
   const BRANCH_NAME = { army: '육군', navy: '해군', air: '공군' };
   const ROLE_NAME = Object.fromEntries(W.ROLES.map(r => [r.key, r.name]));
   let diplomacy = [];
+  let adminTab = 'conn';
+  try { adminTab = localStorage.getItem('war_admin_tab') === 'support' ? 'support' : 'conn'; } catch (e) { /* 기본 연결 관리 */ }
   let turnTimer = 0;
   const countryNames = new Map();
 
@@ -46,7 +48,7 @@
       let panel = $('#admin-turn');
       if (!panel) {
         panel = h('div', { class: 'panel', id: 'admin-turn' });
-        $('.war-admin')?.prepend(panel);
+        $('#admin-conn')?.prepend(panel);
       }
       const remaining = h('span', {}, '--:--');
       const note = h('small', { class: 'muted', id: 'auto-note' }, autoNote);
@@ -64,12 +66,18 @@
         autoBtn.className = autoTurn ? 'primary' : ''; autoBtn.setAttribute('aria-pressed', String(autoTurn));
         if (autoTurn) autoLastTurn = null;   // 다시 켜면 이 턴도 시간이 지났다면 바로 넘겨요
       } }, '자동 넘김: ' + (autoTurn ? '켜짐' : '꺼짐'));
+      // 알림 창 대신 이 칸 아래에 짧은 안내 (렉 때 알림 창이 쌓이지 않게) · 누르는 동안 중복 클릭 무시
+      let calling = false;
       const call = async (name, args) => {
+        if (calling) return;
+        calling = true; panel.classList.add('busy');
         try {
           const result = await WarAPI.rpc(name, args);
-          if (result.ok === false) { alert(result.reason); return; }
+          if (result.ok === false) { adminNote(result.reason || '이미 처리됐어요', true); return; }
+          adminNote('');
           await refreshDiplomacy();
-        } catch (e) { alert(e.message); }
+        } catch (e) { adminNote(e.message, true); }
+        finally { calling = false; panel.classList.remove('busy'); }
       };
       const combatOn = game.combat_on !== false;
       panel.replaceChildren(h('div', { class: 'row' },
@@ -164,8 +172,24 @@
     if (WarAPI.mode) root.append(h('div', { class: 'war-banner' + (WarAPI.mode === 'real' ? ' real' : '') },
       WarAPI.mode === 'real' ? '실제 데이터 미리보기: 우리 반 무역 게임 기록이에요 (여기서 바꿔도 저장되지 않아요)' : '미리보기 모드: 가짜 데이터예요'));
     root.append(h('div', { class: 'entry wide' }, h('h1', {}, '전쟁 관제실'),
-      h('p', { class: 'sub' }, '무역 게임 기록을 전쟁으로 가져와요. 가져오면 전쟁 데이터는 새로 시작해요.')));
-    const page = h('div', { class: 'war-admin' });
+      h('p', { class: 'sub' }, '「연결 관리」: 가져오기·학생·역할·턴 · 「지원·기록」: 나라 지원·금고·학생 활동 기록')));
+    // 탭 2개: 연결 관리 / 지원·기록 (고른 탭은 이 컴퓨터에 기억해요)
+    const tabs = h('div', { class: 'war-admin-tabs', role: 'tablist' },
+      [['conn', '연결 관리'], ['support', '지원·기록']].map(([key, label]) => h('button', {
+        class: 'war-admin-tab' + (adminTab === key ? ' on' : ''), id: 'tab-' + key, role: 'tab',
+        'aria-selected': String(adminTab === key), onclick: () => showTab(key) }, label)));
+    root.append(tabs);
+    const page = h('div', { class: 'war-admin', id: 'admin-conn' });
+    page.append(h('div', { id: 'admin-note', role: 'status' }));
+    // 전자칠판 (교사 화면을 TV·전자칠판에 띄우기): 새 탭으로 열어요
+    page.append(h('div', { class: 'panel row' },
+      h('button', { class: 'primary', id: 'open-board', onclick: () => {
+        const u = new URL('board.html', location.href);
+        const pv = new URLSearchParams(location.search).get('preview');
+        if (pv) u.searchParams.set('preview', pv);
+        window.open(u.href, '_blank', 'noopener');
+      } }, '전자칠판 열기'),
+      h('small', { class: 'muted' }, '새 탭에서 열려요. 전자칠판(TV)으로 그 탭을 옮겨 띄워 주세요.')));
     // 가져오기
     const result = h('div', { class: 'muted', id: 'import-result' }, '아직 가져오지 않았어요.');
     page.append(h('div', { class: 'panel' }, h('div', { class: 'panel-title' }, '무역 게임에서 가져오기',
@@ -222,7 +246,25 @@
     page.append(h('div', { class: 'panel', id: 'admin-diplomacy' }));
     renderReflect(page);
     root.append(page);
+    const sup = h('div', { class: 'war-admin', id: 'admin-support' });
+    root.append(sup);
+    window.WarAdminSupport.mount(sup, { h, $, W, onNote: adminNote });
+    showTab(adminTab);
     applyPoll({ diplomacy });
+  }
+  function showTab(key) {
+    adminTab = key;
+    try { localStorage.setItem('war_admin_tab', key); } catch (e) { /* 기억 못 해도 괜찮아요 */ }
+    for (const k of ['conn', 'support']) {
+      const pg = document.getElementById('admin-' + k), bt = document.getElementById('tab-' + k);
+      if (pg) pg.style.display = k === key ? '' : 'none';
+      if (bt) { bt.classList.toggle('on', k === key); bt.setAttribute('aria-selected', String(k === key)); }
+    }
+    window.WarAdminSupport.setVisible(key === 'support');
+  }
+  function adminNote(msg, bad) {
+    const el = document.getElementById('admin-note'); if (!el) return;
+    el.textContent = msg || ''; el.className = msg ? 'war-note' + (bad ? ' bad' : '') : '';
   }
   // E11 성찰 모아 보기: 열기/닫기, 제출 수, 문항별 막대, 응답 목록, AI에게 넘기기
   // 목록·내보내기 글에는 학생 이름·번호·id가 없다(서버가 지워서 준다)
@@ -269,6 +311,7 @@
         h('span', {}, r.text ? '「' + r.text + '」' : '')));
     }
     // AI에게 넘기기: 복사 또는 .md 내려받기 (이름은 서버가 ○○로 바꾼 글만 내려온다)
+    const reflectNote = h('div', { id: 'reflect-note', role: 'status' });
     box.append(h('div', { class: 'panel-title' }, 'AI에게 넘기기',
       h('small', {}, '학생 이름·번호·id는 들어가지 않아요')));
     box.append(h('div', { class: 'row' },
@@ -276,8 +319,8 @@
         try {
           const ex = await WarAPI.rpc('war_admin_reflect_export');
           await navigator.clipboard.writeText(ex.markdown);
-          alert('복사했어요. 글 속 실명 「○○」로 바꾼 곳 ' + ex.replaced + '곳');
-        } catch (e) { alert(e.message); }
+          reflectNote.textContent = '복사했어요. 글 속 실명 「○○」로 바꾼 곳 ' + ex.replaced + '곳'; reflectNote.className = 'war-note';
+        } catch (e) { reflectNote.textContent = e.message; reflectNote.className = 'war-note bad'; }
       } }, '복사하기'),
       h('button', { class: 'primary', onclick: async () => {
         try {
@@ -285,9 +328,9 @@
           const blob = new Blob([ex.markdown], { type: 'text/markdown;charset=utf-8' });
           const a = h('a', { href: URL.createObjectURL(blob), download: '성찰응답.md' });
           document.body.append(a); a.click(); a.remove();
-          alert('내려받았어요. 글 속 실명 「○○」로 바꾼 곳 ' + ex.replaced + '곳');
-        } catch (e) { alert(e.message); }
-      } }, '.md로 내려받기')));
+          reflectNote.textContent = '내려받았어요. 글 속 실명 「○○」로 바꾼 곳 ' + ex.replaced + '곳'; reflectNote.className = 'war-note';
+        } catch (e) { reflectNote.textContent = e.message; reflectNote.className = 'war-note bad'; }
+      } }, '.md로 내려받기')), reflectNote);
   }
   // ---------- 가져올 학생 고르기 (모둠별 체크 목록) ----------
   // 무역 데이터에 시험용 계정 같은 학생이 더 있을 때, 체크를 해제하면 그 학생은 전쟁판에 가져오지 않아요 (무역 데이터는 안 바뀌어요).
@@ -346,12 +389,12 @@
     const el = $('#import-result'); if (el) el.textContent = msg;
   }
   async function setAbsent(r, absent) {
-    try { await WarAPI.rpc('war_admin_set_absent', { p_student: r.student, p_absent: absent }); }
-    catch (e) { showError(e.message); }
+    try { await WarAPI.rpc('war_admin_set_absent', { p_student: r.student, p_absent: absent }); adminNote(''); }
+    catch (e) { adminNote(e.message, true); }
   }
   async function setRole(r, role) {
-    try { await WarAPI.rpc('war_admin_set_role', { p_student: r.student, p_role: role || null }); }
-    catch (e) { showError(e.message); }
+    try { await WarAPI.rpc('war_admin_set_role', { p_student: r.student, p_role: role || null }); adminNote(''); }
+    catch (e) { adminNote(e.message, true); }
   }
   async function refresh() {
     try {

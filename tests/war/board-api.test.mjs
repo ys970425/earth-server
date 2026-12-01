@@ -37,4 +37,17 @@ const fp = async () => (await db.query(`select md5(string_agg(x::text,'|' order 
 const before = await fp();
 await rpc(seed.ADMIN, 'war_admin_board');
 ok(before === await fp(), '읽기만 해요 (병력 표 그대로)');
+
+// 2026-12-02 전자칠판 요청: 국기 주소 · 완료 미션 수 · 큰 사건(무역 성사·점령·포위, 이름 없음)
+ok(b.countries.every(c => 'flag_url' in c && typeof c.missions === 'number'), '나라마다 flag_url · missions');
+await db.query(`insert into war.mission_done(student, mission) values ($1, 'chief_info'), ($2, 'army_move')`, [stu[0].id, stu[1].id]);
+await db.query(`insert into war.activity_log(country, turn, kind, who, text) values
+  (1, 1, 'attack', '별닉네임', '창병 공격: 시험 도시 (칸 1) 피해 30 · 점령!'),
+  (1, 1, 'move', '별닉네임', '창병 이동: 칸 1 → 2'),
+  (2, 1, 'trade', '별닉네임2', '무역 수락: 1번 나라에서 철 1 받고 식량 1 줌'),
+  (2, 1, 'trade', '별닉네임2', '무역 제안 → 1번 나라: 철 1 주고 식량 1 받기')`);
+const b4 = await rpc(seed.ADMIN, 'war_admin_board', b.versions);
+ok(b4.countries.find(c => c.id === 1).missions === 2, '1번 나라 완료 미션 2');
+ok(b4.events.length === 2 && b4.events[0].kind === 'trade' && b4.events[1].text.includes('점령'), '큰 사건만 최신순 2개 (이동·제안은 빠짐)');
+ok(!JSON.stringify(b4.events).includes('별닉네임'), '사건에 닉네임 없음 (나라 이름만)');
 ctx.summary();

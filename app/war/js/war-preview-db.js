@@ -64,3 +64,8 @@ export async function rpc(name, args = {}) {
     return (await db.query(`select public.${name}(${named}) as r`, values)).rows[0].r;
   } catch (e) { throw cleanError(e); }
 }
+// 시험 전용 (미리보기 메모리 DB에서만): 다른 친구가 동시에 역할을 고른 상황 등을 흉내 내요. 진짜 서버에는 없는 길이에요.
+export async function testSql(sql, params = []) {
+  const db = await (ready ||= open());
+  return (await db.query(sql, params)).rows;
+}
