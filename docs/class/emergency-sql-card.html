@@ -11,6 +11,10 @@
   h1 { font-size: 7.5mm; text-align: center; }
   .sub { font-size: 4.2mm; text-align: center; color: #555; }
   .box { border: 2.5px solid #B8860B; border-radius: 4mm; padding: 2.5mm 3.5mm; }
+  .srv { border: 4px solid #B71C1C; border-radius: 4mm; padding: 3mm 4mm; text-align: center; background: #FFF5F5; }
+  .srv-label { font-size: 4.6mm; font-weight: 900; color: #B71C1C; }
+  .srv-url { font-family: Consolas, monospace; font-size: 6mm; font-weight: 900; color: #111; word-break: break-all; margin: 1.5mm 0; }
+  .srv-check { font-size: 4.4mm; color: #333; }
   .box h2 { font-size: 4.7mm; border-bottom: 2px dashed #B8860B; padding-bottom: 1mm; margin-bottom: 1.5mm; }
   .box li { font-size: 3.7mm; line-height: 1.4; margin: 0.8mm 0 0.8mm 5.5mm; }
   .code { font-family: Consolas, monospace; font-size: 3.7mm; background: #F4F4F4; border: 1.5px solid #bbb; border-radius: 2mm; padding: 1.5mm 2.5mm; margin: 1mm 0; white-space: pre; }
@@ -21,6 +25,12 @@
 </head>
 <body>
 <div class="sheet">
+
+  <div class="srv">
+    <div class="srv-label">📡 본 서버 (이 프로젝트의 SQL Editor)</div>
+    <div class="srv-url">supabase.com/dashboard/project/yadpnluvrdvpxultdibw/sql/new</div>
+    <div class="srv-check">✅ 주소창에 <b>yadpnluvrdvpxultdibw</b> 가 있는지 꼭 확인!</div>
+  </div>
 
   <h1>🚨 비상 SQL 카드 (교사용)</h1>
   <p class="sub">언제: 관제실 버튼이 안 눌릴 때만. 어떻게: Supabase 대시보드 → <b>SQL Editor</b> → <b>+ New query</b> → 아래 파일 내용 붙여넣기 → <b>Run</b></p>
