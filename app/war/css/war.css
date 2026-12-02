@@ -303,3 +303,10 @@ body.war-acting #war-view button, body.war-acting dialog.war-combat button.prima
 .war-sup-btn.minus { background: #FFF1F0; border-color: #E59A90; }
 #log-table td:last-child { min-width: 260px; }
 #log-table tr.log-support td { background: #FFF8E1; }
+/* 지원·기록 탭 글자 대비: 칩은 옅은 바탕 + 진한 글자, 표·기록은 본문색 */
+.war-sup-chip { background: #F4F1E6; color: var(--ink); border-color: #B9AE8C; }
+#ledger-table td, #ledger-table th, #log-table td, #log-table th { color: var(--ink); }
+#ledger-table small.muted, #log-table .muted { color: #5A4A30; }
+#log-table tr.log-support td { color: #3A2600; }
+.war-sup-row, .war-sup-row b, #sup-note { color: var(--ink); }
+

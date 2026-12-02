@@ -103,7 +103,7 @@
   }
   function drawLedger() {
     const { h } = ui, box = document.getElementById('ledger-panel'); if (!box) return;
-    const chips = (obj, name) => Object.entries(obj || {}).filter(([, n]) => n).map(([k, n]) => h('span', { class: 'chip' }, name(k) + ' ' + n));
+    const chips = (obj, name) => Object.entries(obj || {}).filter(([, n]) => n).map(([k, n]) => h('span', { class: 'war-chip war-sup-chip' }, name(k) + ' ' + n));
     box.replaceChildren(h('div', { class: 'panel-title' }, '나라별 금고·재고', h('small', {}, '국고 = 의장이 나눠 주는 곳 · 역할 지갑 = 각 역할이 쓰는 곳')),
       h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'tbl war-table', id: 'ledger-table' },
         h('tr', {}, ['나라', '코인', '국고 창고', '역할 지갑', '병력'].map(t => h('th', {}, t))),
